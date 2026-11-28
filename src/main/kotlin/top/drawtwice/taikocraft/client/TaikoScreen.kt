@@ -464,8 +464,6 @@ class TaikoScreen(
             val age = (now - p.atNanos) / 1_000_000.0
             if (age < 0 || age > PAD_FADE_MS) continue
             // 坠尔要求：**亮起的第一刻就开始减不透明度**，0.5 秒内完全消失。
-            // 之前写了「前 15% 保持满亮」，在 200fps 下是 16 帧毫无变化，
-            // 视觉上就是「亮很久然后突然没了」—— 正好是坠尔看到的错误效果。
             val level = (1.0 - age / PAD_FADE_MS).coerceIn(0.0, 1.0)
             // 0 左咔 / 1 右咔 / 2 左咚 / 3 右咚
             val idx = when {
@@ -474,8 +472,22 @@ class TaikoScreen(
                 p.side == Side.LEFT -> 2
                 else -> 3
             }
-            // 同一区域多次按键取最亮的那个 —— 后按的自然覆盖前面的
             if (level > bright[idx]) bright[idx] = level.toFloat()
+        }
+
+        // === 临时诊断（坠尔反馈「亮着不动」时加）===
+        if (bright.any { it > 0f }) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastDrumLogMs >= 100L) {
+                lastDrumLogMs = nowMs
+                val ages = session.padPresses
+                    .filter { it.player == player }
+                    .map { ((now - it.atNanos) / 1_000_000.0).toInt() }
+                top.drawtwice.taikocraft.TaikoCraft.LOGGER.info(
+                    "[鼓诊断] bright={} {} {} {}  padPresses.ages={}",
+                    bright[0], bright[1], bright[2], bright[3], ages,
+                )
+            }
         }
 
         // 鼓边（Ka）：区域 0 左、1 右
@@ -522,6 +534,9 @@ class TaikoScreen(
         /** 平面太鼓渐隐时长（毫秒）—— 坠尔要求 0.5 秒内完全消失 */
         const val PAD_FADE_MS = 500.0
     }
+
+    /** 诊断日志节流 */
+    private var lastDrumLogMs = 0L
 
     // ================= 判定文字 / 调试 =================
 
