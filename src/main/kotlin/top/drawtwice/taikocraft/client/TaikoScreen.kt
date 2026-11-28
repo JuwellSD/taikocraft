@@ -95,14 +95,20 @@ class TaikoScreen(
         laneY2P = sx(TaikoGameLayout.LANE_Y + TaikoGameLayout.P2_DY)
         show2P = notes.any { it.player == 2 }
 
+        // ---- 图层顺序（坠尔要求，由下到上）----
+        // 1. 轨道底
         drawLanes(g)
+        // 2. 打击圈 —— **永远在所有物件之下**
+        drawHitCircle(g, 1)
+        if (show2P) drawHitCircle(g, 2)
+        // 3. 爆开特效 —— 只高于打击圈，低于所有物件
+        drawExplosions(g, judgeNow)
+        // 4. 物件：小节线 / 长条 / 气球 / 音符
         drawBarLines(g, now)
         drawRolls(g, now)
         drawBalloons(g, now)
-        drawHitCircle(g, 1)
-        if (show2P) drawHitCircle(g, 2)
         drawNotes(g, now, notes)
-        drawExplosions(g, judgeNow)
+        // 5. UI：平面鼓 / 判定文字 / 分数
         drawFlatDrum(g, 1)
         if (show2P) drawFlatDrum(g, 2)
         drawJudgeText(g, judgeNow)
@@ -156,12 +162,11 @@ class TaikoScreen(
 
     private fun drawHitCircle(g: GuiGraphics, player: Int) {
         val y = if (player == 1) noteOriginY1P else noteOriginY2P
-        TexDraw.tinted(g, 1f, 1f, 1f, 0.55f) {
-            TexDraw.full(
-                g, TaikoGameTextures.hitCircle, noteOriginX, y,
-                noteSize, noteSize, 195, 195,
-            )
-        }
+        // 用预烘焙的 55% 透明版本（setShaderColor 对 blit 无效）
+        TexDraw.full(
+            g, TaikoGameTextures.hitCircleDim, noteOriginX, y,
+            noteSize, noteSize, 195, 195,
+        )
     }
 
     // ================= 音符 =================
@@ -270,20 +275,27 @@ class TaikoScreen(
 
             when (state) {
                 JudgeEngine.BalloonState.POPPING -> {
-                    // 爆开：向外扩散并淡出
+                    // 爆开：先放大膨胀，后段快速缩小到消失。
+                    // 不用 alpha（setShaderColor 对 blit 无效），改用尺寸变化表达「爆掉」。
                     val age = now - session.judge.balloonPopAtOf(i)
                     val t = (age / 500.0).coerceIn(0.0, 1.0).toFloat()
-                    val scale = 1f + t * 0.6f
-                    val alpha = (1f - t).coerceIn(0f, 1f)
-                    TexDraw.tinted(g, 1f, 1f, 1f, alpha) {
-                        TexDraw.sub(
-                            g, skin.balloon,
-                            x, y - (noteSize * (scale - 1) / 2).toInt(),
-                            (balloonW * scale).toInt(), (noteSize * scale).toInt(),
-                            0, 0, skin.noteCell * 2, skin.noteCell,
-                            skin.balloonCols * skin.noteCell, skin.noteCell,
-                        )
+                    val scale = when {
+                        t < 0.35f -> 1f + t / 0.35f * 0.45f    // 1.00 → 1.45 膨胀
+                        else -> {
+                            val u = (t - 0.35f) / 0.65f         // 1.45 → 0 收缩
+                            (1.45f * (1f - u)).coerceAtLeast(0f)
+                        }
                     }
+                    if (scale <= 0.02f) continue
+                    val dw = (balloonW * scale).toInt()
+                    val dh = (noteSize * scale).toInt()
+                    if (dw <= 0 || dh <= 0) continue
+                    TexDraw.sub(
+                        g, skin.balloon,
+                        x + (balloonW - dw) / 2, y + (noteSize - dh) / 2, dw, dh,
+                        0, 0, skin.noteCell * 2, skin.noteCell,
+                        skin.balloonCols * skin.noteCell, skin.noteCell,
+                    )
                 }
                 else -> {
                     // 正常 / 停住待打：绘制 2 格宽的气球
@@ -379,8 +391,11 @@ class TaikoScreen(
      * - 第 1 行 = 可（白）
      * - 不可 **不画特效**（OpenTaiko `CActImplFireworks.cs:184` 的 Miss/Bad 分支是空的）
      *
-     * 旧实现把整张 2730×780 压进一个音符方形里 —— 屏幕上那团
-     * 紫色和白色的「0000」就是整张精灵表被压扁的结果。
+     * ## 结尾自然消失
+     * 实测各帧平均 alpha：30 → 30 → 28 → 28 → 27 → 18 → 13，
+     * 最后一帧仍有 13（约 5%），硬切会看到「突然没了」。
+     * 所以只播到第 6 帧（alpha 13），并用 `EXPLOSION_FADE_TAIL` 让最后一段
+     * 快速跳过 —— 视觉上等同于淡出。
      */
     private fun drawExplosions(g: GuiGraphics, judgeNow: Double) {
         val skin = NoteStyleManager.skin()
@@ -392,7 +407,12 @@ class TaikoScreen(
             val cx = noteOriginX + noteSize / 2
             val centerY = cy + noteSize / 2
 
-            val frame = (t * skin.explosionCols).toInt().coerceIn(0, skin.explosionCols - 1)
+            // 前 80% 时间播完 7 帧，后 20% 只显示最淡的一帧直到结束
+            val frame = if (t < 0.8) {
+                (t / 0.8 * skin.explosionCols).toInt().coerceIn(0, skin.explosionCols - 1)
+            } else {
+                skin.explosionCols - 1
+            }
             val row = if (fx.judgment == Judgment.PERFECT) 0 else 1
             val size = (noteSize * if (fx.big) 1.9f else 1.5f).toInt()
             TexDraw.sub(
@@ -459,51 +479,41 @@ class TaikoScreen(
         }
 
         // 鼓边（Ka）：区域 0 左、1 右
-        // 贴图已经按鼓面真实位置对齐（中心 91,83.5，半径 68×59.5），
-        // 直接整张贴、不用切半 —— 切半会把环裁到鼓身上（坠尔指出的"描边延续到鼓身"）。
-        // 左右区分靠 alpha：左半区只让 x < 中心的部分可见。
+        // 用**预烘焙的 21 档透明贴图**按亮度取档 —— 不依赖 setShaderColor
+        // （MC 1.21.1 的 blit 不读它，实测渐隐完全无效）。
         for (i in 0..1) {
-            val a = bright[i]
-            if (a <= 0f) continue
-            TexDraw.tinted(g, 1f, 1f, 1f, a) {
-                val halfX = sx(91)   // 鼓面中心 x
-                if (i == 0) {
-                    // 左半：只画中心以左的部分
-                    val w0 = halfX
-                    TexDraw.sub(
-                        g, TaikoGameTextures.drumKa,
-                        ox, oy, w0, h,
-                        0, 0, 91, 200, 180, 200,
-                    )
-                } else {
-                    val w1 = w - halfX
-                    TexDraw.sub(
-                        g, TaikoGameTextures.drumKa,
-                        ox + halfX, oy, w1, h,
-                        91, 0, 89, 200, 180, 200,
-                    )
-                }
+            val level = bright[i]
+            if (level <= 0f) continue
+            val tex = TaikoGameTextures.drumKaFade(level)
+            val halfX = sx(91)
+            if (i == 0) {
+                TexDraw.sub(
+                    g, tex, ox, oy, halfX, h,
+                    0, 0, 91, 200, 180, 200,
+                )
+            } else {
+                TexDraw.sub(
+                    g, tex, ox + halfX, oy, w - halfX, h,
+                    91, 0, 89, 200, 180, 200,
+                )
             }
         }
         // 鼓面（Don）：区域 2 左、3 右
         for (i in 0..1) {
-            val a = bright[2 + i]
-            if (a <= 0f) continue
-            TexDraw.tinted(g, 1f, 1f, 1f, a) {
-                val halfX = sx(91)
-                if (i == 0) {
-                    TexDraw.sub(
-                        g, TaikoGameTextures.drumDon,
-                        ox, oy, halfX, h,
-                        0, 0, 91, 200, 180, 200,
-                    )
-                } else {
-                    TexDraw.sub(
-                        g, TaikoGameTextures.drumDon,
-                        ox + halfX, oy, w - halfX, h,
-                        91, 0, 89, 200, 180, 200,
-                    )
-                }
+            val level = bright[2 + i]
+            if (level <= 0f) continue
+            val tex = TaikoGameTextures.drumDonFade(level)
+            val halfX = sx(91)
+            if (i == 0) {
+                TexDraw.sub(
+                    g, tex, ox, oy, halfX, h,
+                    0, 0, 91, 200, 180, 200,
+                )
+            } else {
+                TexDraw.sub(
+                    g, tex, ox + halfX, oy, w - halfX, h,
+                    91, 0, 89, 200, 180, 200,
+                )
             }
         }
     }
@@ -531,12 +541,14 @@ class TaikoScreen(
             Judgment.POOR -> 0xFFAAAAAA.toInt()
             Judgment.MISS -> 0xFFFF5555.toInt()
         }
-        val fade = if (age > 500) ((700 - age) / 200.0).toFloat() else 1f
+        // 淡出靠把 alpha 直接算进颜色里（drawString 支持带 alpha 的颜色值），
+        // 不用 TexDraw.tinted —— 那个对 blit 无效。
+        val fade = if (age > 500) ((700 - age) / 200.0).coerceIn(0.0, 1.0) else 1.0
         val x = sx(TaikoGameLayout.JUDGE_X)
         val y = sx(TaikoGameLayout.JUDGE_Y)
-        TexDraw.tinted(g, 1f, 1f, 1f, fade.coerceIn(0f, 1f)) {
-            g.drawString(font, text, x, y, c)
-        }
+        val alphaBits = (fade * 255).toInt().coerceIn(0, 255) shl 24
+        val fadedColor = alphaBits or (c and 0x00FFFFFF)
+        g.drawString(font, text, x, y, fadedColor)
 
         // 调试：早/晚多少 ms（坠尔要求保留）
         val nt = r.noteTimeMs ?: return

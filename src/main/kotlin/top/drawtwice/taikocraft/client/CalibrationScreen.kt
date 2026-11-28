@@ -134,9 +134,8 @@ class CalibrationScreen(
         val ox = (TaikoGameLayout.SCROLL_FIELD_X * scale).toInt()
         val oy = (TaikoGameLayout.SCROLL_FIELD_Y * scale).toInt()
         val size = (TaikoGameLayout.NOTES_SIZE * scale).toInt()
-        TexDraw.tinted(g, 1f, 1f, 1f, 0.6f) {
-            TexDraw.full(g, TaikoGameTextures.hitCircle, ox, oy, size, size, 195, 195)
-        }
+        // 用预烘焙的 55% 透明版本（setShaderColor 对 blit 无效）
+        TexDraw.full(g, TaikoGameTextures.hitCircleDim, ox, oy, size, size, 195, 195)
     }
 
     private fun drawNotes(g: GuiGraphics, now: Double) {

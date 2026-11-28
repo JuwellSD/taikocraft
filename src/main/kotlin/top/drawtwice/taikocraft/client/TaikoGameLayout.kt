@@ -3,6 +3,7 @@ package top.drawtwice.taikocraft.client
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.resources.ResourceLocation
 import top.drawtwice.taikocraft.TaikoCraft
+import kotlin.math.roundToInt
 
 /**
  * OpenTaiko 游戏画面的真实布局与贴图。
@@ -129,6 +130,9 @@ object TaikoGameTextures {
     /** 打击圈（hitcircle.png 195×195） */
     val hitCircle = tex("original/hitcircle.png")
 
+    /** 打击圈 55% 透明版（预烘焙，因为 setShaderColor 对 blit 无效） */
+    val hitCircleDim = tex("original/hitcircle_dim.png")
+
     // rolls.png: 1170×195 = 6 列
     // 列序：小连打头, 小连打身, 小连打尾, 大连打头, 大连打身, 大连打尾
     val rolls = tex("original/rolls.png")
@@ -148,6 +152,23 @@ object TaikoGameTextures {
     const val EXPLOSION_CELL = 390
     /** 特效总时长（毫秒），7 帧均分 */
     const val EXPLOSION_MS = 210.0
+
+    // ---- 鼓高亮（预烘焙 21 档透明度）----
+    // 为什么不用 setShaderColor：MC 1.21.1 的 blit 走 RenderType + 顶点色，
+    // setShaderColor 不作用于它（实测渐隐完全无效，500ms 后突然消失）。
+    // 改成预先生成 0%,5%,...,100% 共 21 张图，运行时按当前透明度选最近的一档。
+    private fun fadeTex(name: String, step: Int) =
+        ResourceLocation.fromNamespaceAndPath(
+            TaikoCraft.MOD_ID,
+            "textures/taiko/opentaiko/drumfade/${name}_${step.coerceIn(0, 20)}.png",
+        )
+
+    /** 按 0..1 的亮度取对应档位的贴图 */
+    fun drumKaFade(level: Float): ResourceLocation =
+        fadeTex("ka", (level.coerceIn(0f, 1f) * 20f).roundToInt())
+
+    fun drumDonFade(level: Float): ResourceLocation =
+        fadeTex("don", (level.coerceIn(0f, 1f) * 20f).roundToInt())
 
     // ---- 血条 ----
     val gaugeBase = tex("opentaiko/gauge_base.png")
@@ -210,21 +231,26 @@ object TexDraw {
     ) = sub(g, rl, dx, dy, dw, dh, 0, 0, tw, th, tw, th)
 
     /**
-     * 带透明度/色调地画（用顶点色 * 贴图色）。
+     * ⚠️ **不要用它做透明度**（保留仅为兼容旧调用点，实际不生效）
      *
-     * MC 的 `blit` 不支持着色，必须 `setShaderColor` 全局调制。
-     * 用完**必须**复位，否则后续所有绘制都会染色。
+     * ## 为什么 setShaderColor 对 blit 无效
+     * MC 1.21.1 的 `GuiGraphics.blit` 使用 `RenderType.guiTextured()`，
+     * 该 RenderType 的顶点格式固定为 `POSITION_TEX`（**不含 COLOR**），
+     * 着色器直接采样贴图颜色 → **完全不读 `RenderSystem` 的 shader color**。
+     *
+     * 需要半透明时，**预先把透明度烘进 PNG 的 alpha 通道**
+     * （见 `drumKaFade` / `drumDonFade` / `hitCircleDim`）。
+     *
+     * 这个坑导致鼓高亮「不渐隐、500ms 后突然消失」反复修不好。
      */
     inline fun tinted(
         g: GuiGraphics,
         r: Float, gr: Float, b: Float, a: Float,
         draw: () -> Unit,
     ) {
-        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(r, gr, b, a)
-        try {
-            draw()
-        } finally {
-            com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f)
-        }
+        // 直接画，不做任何着色（透明度必须预烘焙）
+        @Suppress("UNUSED_EXPRESSION")
+        val unused = r + gr + b + a
+        draw()
     }
 }

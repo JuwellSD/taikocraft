@@ -71,6 +71,10 @@ object SongSelectTextures {
         ResourceLocation.fromNamespaceAndPath(TaikoCraft.MOD_ID, "songselect/textures/$name")
 
     val bar = tex("bar.png")
+    /** 选中条（绿色调 + 67% 透明，预烘焙） */
+    val barSelected = tex("bar_selected.png")
+    /** 未选中条（72% 透明，预烘焙） */
+    val barDim = tex("bar_dim.png")
     val barLeft = tex("barleft.png")
     val bg0 = tex("bg0.png")
     val bg1 = tex("bg1.png")

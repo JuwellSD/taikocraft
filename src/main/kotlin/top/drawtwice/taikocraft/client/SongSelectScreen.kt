@@ -97,25 +97,13 @@ class SongSelectScreen(
             val xpos = (ox + i * dx + if (isSel) selDiff else 0f).toInt()
             val ypos = (oy + i * dy).toInt()
 
-            // 选中条：绿色半透明带（layout: select_band_color 72,210,104 alpha 170）
-            if (isSel) {
-                TexDraw.tinted(g, 0.28f, 0.82f, 0.41f, 0.67f) {
-                    TexDraw.full(
-                        g, SongSelectTextures.bar,
-                        xpos - barW / 2, ypos - barH / 2, barW, barH,
-                        765, 130,
-                    )
-                }
-            } else {
-                // 未选中：半透明
-                TexDraw.tinted(g, 1f, 1f, 1f, if (isSel) 1f else 0.72f) {
-                    TexDraw.full(
-                        g, SongSelectTextures.bar,
-                        xpos - barW / 2, ypos - barH / 2, barW, barH,
-                        765, 130,
-                    )
-                }
-            }
+            // 选中/未选中用预烘焙的两套贴图（setShaderColor 对 blit 无效）
+            val barTex = if (isSel) SongSelectTextures.barSelected else SongSelectTextures.barDim
+            TexDraw.full(
+                g, barTex,
+                xpos - barW / 2, ypos - barH / 2, barW, barH,
+                765, 130,
+            )
 
             // barleft.png（左侧装饰，x 偏移 -67）
             val blX = xpos - barW / 2 + (SongSelectLayout.barLeftXOffset * s).toInt()
