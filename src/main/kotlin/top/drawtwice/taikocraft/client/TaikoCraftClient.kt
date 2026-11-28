@@ -13,6 +13,7 @@ import com.mojang.blaze3d.platform.InputConstants
 import org.lwjgl.glfw.GLFW
 import top.drawtwice.taikocraft.TaikoCraft
 import top.drawtwice.taikocraft.chart.SongLibrary
+import top.drawtwice.taikocraft.client.input.KeyScheme
 import top.drawtwice.taikocraft.client.input.TaikoKeys
 import top.drawtwice.taikocraft.client.input.TaikoKeyConfig
 import java.nio.file.Files
@@ -49,6 +50,13 @@ class TaikoCraftClient(modEventBus: IEventBus) {
 
         fun setNoteStyle(style: NoteStyle) {
             NoteStyleManager.current = style
+            saveSettings()
+        }
+
+        /** 应用键位方案并保存 */
+        fun setKeyBinding(scheme: KeyScheme, mapping: TaikoKeys) {
+            TaikoKeyConfig.scheme = scheme
+            TaikoKeyConfig.mapping = mapping
             saveSettings()
         }
 

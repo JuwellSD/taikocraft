@@ -208,7 +208,7 @@ class SongSelectScreen(
         val lh = (22 * s).toInt().coerceAtLeast(12)
 
         g.drawString(
-            font, "↑↓ 选择   Enter 开始   C 延迟校准   T 音符风格   ESC 返回",
+            font, "↑↓ 选择   Enter 开始   C 延迟校准   K 键位   T 音符风格   ESC 返回",
             (24 * s).toInt(), y, 0xFF888888.toInt(),
         )
         if (songs.isNotEmpty()) {
@@ -238,6 +238,7 @@ class SongSelectScreen(
             264 -> { if (selected < songs.size - 1) selected++; return true }
             257, 335 -> { startSelected(); return true }
             67 -> { minecraft?.setScreen(CalibrationScreen(this)); return true }
+            75 -> { minecraft?.setScreen(KeyBindScreen(this)); return true }   // K：键位设置
             84 -> {
                 val next = if (NoteStyleManager.current == NoteStyle.SIMPLE) NoteStyle.MC else NoteStyle.SIMPLE
                 TaikoCraftClient.setNoteStyle(next)

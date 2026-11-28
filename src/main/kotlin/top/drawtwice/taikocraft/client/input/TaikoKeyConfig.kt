@@ -1,18 +1,23 @@
 package top.drawtwice.taikocraft.client.input
 
 import com.mojang.blaze3d.platform.InputConstants
-import org.lwjgl.glfw.GLFW
 import top.drawtwice.taikocraft.chart.NoteColor
 import top.drawtwice.taikocraft.judge.Side
 
 /**
- * 键位配置。
- * - 新手：左咔 D / 左咚 F / 右咚 J / 右咔 K
- * - 老手：左咔 R / 左咚 F / 右咚 J / 右咔 I
+ * 键位方案。
+ *
+ * | 方案 | 左咔（鼓边） | 左咚（鼓面） | 右咚（鼓面） | 右咔（鼓边） |
+ * |---|---|---|---|---|
+ * | 新手 | D | F | J | K |
+ * | 老手 | R | F | J | I |
+ * | 自定义 | 玩家自定 | | | |
+ *
+ * 即「鼓面固定 F / J，鼓边新手用 D / K、老手用 R / I」。
  */
 enum class KeyScheme(val displayName: String) {
-    BEGINNER("新手（D F J K）"),
-    EXPERT("老手（R F J I）"),
+    BEGINNER("新手键位（鼓面 F J / 鼓边 D K）"),
+    EXPERT("老手键位（鼓面 F J / 鼓边 R I）"),
     CUSTOM("自定义");
 
     companion object {
