@@ -475,17 +475,16 @@ class TaikoScreen(
             if (level > bright[idx]) bright[idx] = level.toFloat()
         }
 
-        // === 临时诊断（坠尔反馈「亮着不动」时加）===
+        // === 临时诊断：确认贴图档位是否在变 ===
         if (bright.any { it > 0f }) {
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastDrumLogMs >= 100L) {
                 lastDrumLogMs = nowMs
-                val ages = session.padPresses
-                    .filter { it.player == player }
-                    .map { ((now - it.atNanos) / 1_000_000.0).toInt() }
+                val kaTex = TaikoGameTextures.drumKaFade(bright[0].coerceAtLeast(0.01f))
+                val donTex = TaikoGameTextures.drumDonFade(bright[2].coerceAtLeast(0.01f))
                 top.drawtwice.taikocraft.TaikoCraft.LOGGER.info(
-                    "[鼓诊断] bright={} {} {} {}  padPresses.ages={}",
-                    bright[0], bright[1], bright[2], bright[3], ages,
+                    "[drum] L_ka={} L_don={} | kaTex={} donTex={}",
+                    bright[0], bright[2], kaTex, donTex,
                 )
             }
         }

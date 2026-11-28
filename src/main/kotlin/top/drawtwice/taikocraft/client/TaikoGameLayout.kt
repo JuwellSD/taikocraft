@@ -154,21 +154,31 @@ object TaikoGameTextures {
     const val EXPLOSION_MS = 210.0
 
     // ---- 鼓高亮（预烘焙 21 档透明度）----
-    // 为什么不用 setShaderColor：MC 1.21.1 的 blit 走 RenderType + 顶点色，
-    // setShaderColor 不作用于它（实测渐隐完全无效，500ms 后突然消失）。
-    // 改成预先生成 0%,5%,...,100% 共 21 张图，运行时按当前透明度选最近的一档。
-    private fun fadeTex(name: String, step: Int) =
+    // 为什么不用 setShaderColor：MC 1.21.1 的 blit 走 RenderType 的固定顶点格式
+    // （POSITION_TEX，不含 COLOR），着色器直接采样贴图颜色，
+    // 完全不读 RenderSystem.setShaderColor。已用 javap 验证。
+    //
+    // 预先生成全部 ResourceLocation 常量：避免每帧字符串拼接 + 新建对象
+    // （200fps × 4 个区域 = 每秒 800 次构造，且可能影响贴图缓存命中）。
+    private val KA_FADES: Array<ResourceLocation> = Array(21) { i ->
         ResourceLocation.fromNamespaceAndPath(
             TaikoCraft.MOD_ID,
-            "textures/taiko/opentaiko/drumfade/${name}_${step.coerceIn(0, 20)}.png",
+            "textures/taiko/opentaiko/drumfade/ka_$i.png",
         )
+    }
+    private val DON_FADES: Array<ResourceLocation> = Array(21) { i ->
+        ResourceLocation.fromNamespaceAndPath(
+            TaikoCraft.MOD_ID,
+            "textures/taiko/opentaiko/drumfade/don_$i.png",
+        )
+    }
 
     /** 按 0..1 的亮度取对应档位的贴图 */
     fun drumKaFade(level: Float): ResourceLocation =
-        fadeTex("ka", (level.coerceIn(0f, 1f) * 20f).roundToInt())
+        KA_FADES[(level.coerceIn(0f, 1f) * 20f).roundToInt()]
 
     fun drumDonFade(level: Float): ResourceLocation =
-        fadeTex("don", (level.coerceIn(0f, 1f) * 20f).roundToInt())
+        DON_FADES[(level.coerceIn(0f, 1f) * 20f).roundToInt()]
 
     // ---- 血条 ----
     val gaugeBase = tex("opentaiko/gauge_base.png")
