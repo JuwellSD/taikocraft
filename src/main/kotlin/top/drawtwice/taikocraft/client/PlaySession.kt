@@ -30,6 +30,10 @@ class PlaySession(
     val chart: Chart,
     private val audioFile: Path?,
     judgeConfig: JudgeConfig = JudgeConfig(),
+    /** 曲名（结算与成绩记录用）；为空时退回 chartFile.title */
+    val songTitle: String = chartFile.title,
+    /** 难度名（结算与成绩记录用） */
+    val difficultyName: String = chart.courseName,
 ) {
     val clock = PlaybackClock(tjaOffsetMs = chart.offsetMs)
     val judge = JudgeEngine(chart, judgeConfig)

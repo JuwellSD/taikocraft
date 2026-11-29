@@ -113,6 +113,7 @@ class TaikoScreen(
         if (show2P) drawFlatDrum(g, 2)
         drawJudgeText(g, judgeNow)
         drawComboAndScore(g)
+        drawGauge(g)
         drawDebug(g, now)
         drawPauseOverlay(g)
 
@@ -547,6 +548,51 @@ class TaikoScreen(
         g.drawString(font, "$sign${"%.1f".format(abs(off))}ms", x, y + 14, col)
     }
 
+    /**
+     * 魂条（血条）。
+     *
+     * ## 贴图与坐标（GameConfig.ini）
+     * ```
+     * Game_Gauge_X = 719,719   Game_Gauge_Y = 208,796
+     * Game_Gauge_Rect = 0,0,1050,76
+     * ```
+     * `gauge_base.png` 是底，`gauge_fill.png` 是填充 —— 两张都是 1050×112，
+     * 但可见区域只有前 76 像素高。
+     *
+     * ## 为什么按宽度裁贴图而不按 alpha 渐变
+     * 血条是**从左往右填**，直接缩窄 `blit` 的目标宽度 + 源宽度即可，
+     * 不涉及透明度，`blit` 的 `POSITION_TEX` 顶点格式没有影响。
+     */
+    private fun drawGauge(g: GuiGraphics) {
+        val gx = sx(TaikoGameLayout.GAUGE_X)
+        val gy = sx(TaikoGameLayout.GAUGE_Y)
+        val gw = sx(TaikoGameLayout.GAUGE_W)
+        val gh = sx(TaikoGameLayout.GAUGE_H)
+
+        // 底
+        TexDraw.sub(
+            g, TaikoGameTextures.gaugeBase,
+            gx, gy, gw, gh,
+            0, 0, 1050, 76, 1050, 112,
+        )
+
+        // 填充（按百分比裁宽度）
+        val pct = (session.judge.gauge / 100.0).coerceIn(0.0, 1.0)
+        if (pct <= 0.0) return
+        val fillSrcW = (1050 * pct).toInt()
+        val fillDstW = (gw * pct).toInt()
+        if (fillSrcW <= 0 || fillDstW <= 0) return
+        TexDraw.sub(
+            g, TaikoGameTextures.gaugeFill,
+            gx, gy, fillDstW, gh,
+            0, 0, fillSrcW, 76, 1050, 112,
+        )
+
+        // 通关线标记（norma，一条细竖线）
+        val normaX = gx + (gw * (session.judge.norma / 100.0)).toInt()
+        g.fill(normaX - 1, gy, normaX + 1, gy + gh, 0xCCFFFFFF.toInt())
+    }
+
     private fun drawComboAndScore(g: GuiGraphics) {
         val combo = session.judge.currentCombo
         if (combo > 0) {
@@ -611,7 +657,17 @@ class TaikoScreen(
         if (session.isDone && !resultShown) {
             resultShown = true
             val prev = previous
-            minecraft?.setScreen(ResultScreen(session.judge, session.autoPlay, prev))
+            minecraft?.setScreen(
+                ResultScreen(
+                    judge = session.judge,
+                    assisted = session.autoPlay,
+                    songTitle = session.songTitle,
+                    difficultyName = session.difficultyName,
+                    course = session.chart.course,
+                    level = session.chart.level,
+                    previous = prev,
+                ),
+            )
         }
     }
 

@@ -86,7 +86,13 @@ class DifficultySelectScreen(
                 }
                 else -> return
             }
-            val session = PlaySession(chartFile, chart, song.audioFile)
+            val session = PlaySession(
+                chartFile = chartFile,
+                chart = chart,
+                audioFile = song.audioFile,
+                songTitle = song.title,
+                difficultyName = diff.name,
+            )
             minecraft?.setScreen(TaikoScreen(session, this))
         } catch (t: Throwable) {
             status = "读取谱面失败：${t.message}"

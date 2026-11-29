@@ -96,6 +96,55 @@ class JudgeEngine(
     private var maxCombo = 0
     private var score = 0L
 
+    // ================= 魂条（官方 Normal 魂条）=================
+    //
+    // 来源：OpenTaiko `CActPlayGaugeCommon.Init` + `HGaugeMethods`
+    //
+    // ```
+    // gaugeRate   = fGaugeMaxRate[等级段]      // 1~7:70.7  8:70  9+:75
+    // maxCombo    = 音符数 × gaugeRate / 100  // 打满魂条所需的「良」数
+    // 每良增量    = 100 / maxCombo
+    // 每可增量    = 每良增量 × 0.5
+    // 每不可减量  = 每良增量 × damageRate      // 等级 ≤8: 0.625  等级 ≥9: 2.0
+    // ```
+    //
+    // 通关线 `norma`（等级优先于难度）：
+    // ```
+    // 等级 11 → 88   等级 12 → 92   等级 13+ → 96
+    // 否则按难度：Easy 60 / Normal 70 / Hard 70 / Oni 80 / Edit 80
+    // ```
+
+    /** 打满魂条的音符比例（OpenTaiko `fGaugeMaxRate`） */
+    private val gaugeRate: Double = when {
+        chart.level <= 7 -> 70.7
+        chart.level == 8 -> 70.0
+        else -> 75.0
+    }
+
+    /** 不可的扣血倍率（等级 ≥9 翻三倍多） */
+    private val damageRate: Double = if (chart.level >= 9) 2.0 else 0.625
+
+    /** 一个「良」增加的魂条百分比 */
+    private val gaugePerNote: Double =
+        if (notes.isEmpty()) 0.0 else 100.0 / (notes.size * gaugeRate / 100.0)
+
+    /** 通关线（魂条百分比） */
+    val norma: Double = when {
+        chart.level >= 13 -> 96.0
+        chart.level == 12 -> 92.0
+        chart.level == 11 -> 88.0
+        chart.course == 0 -> 60.0
+        chart.course >= 3 -> 80.0
+        else -> 70.0
+    }
+
+    /** 当前魂条值 0..100 */
+    var gauge: Double = 0.0
+        private set
+
+    /** 演奏结束时的通关判定（按当前魂条） */
+    val isCleared: Boolean get() = gauge >= norma
+
     // ================= 结算统计（官方评价用）=================
     /** 「良」的数量 */
     var perfectCount = 0
@@ -108,6 +157,12 @@ class JudgeEngine(
         private set
     /** 完全没打到的数量 */
     var missCount = 0
+        private set
+    /** 连打总击打次数（结算显示用） */
+    var rollCount = 0
+        private set
+    /** 气球爆开的数量（结算显示用） */
+    var balloonPopCount = 0
         private set
 
     val currentCombo: Int get() = combo
@@ -126,6 +181,7 @@ class JudgeEngine(
         // 连打：每下 100 分（官方按 ~16.6 次/秒累计，手感上等价），**不加连击**
         rolls.firstOrNull { event.timeMs in it.startMs..it.endMs }?.let { roll ->
             score += 100
+            rollCount++
             return JudgeResult(
                 Judgment.PERFECT, null, event.color, roll.big, fromRollOrBalloon = true,
                 side = event.side, player = roll.player,
@@ -145,6 +201,7 @@ class JudgeEngine(
                         if (balloonHits[bi] >= b.requiredHits) {
                             balloonStates[bi] = BalloonState.POPPING
                             balloonPopAtMs[bi] = event.timeMs
+                            balloonPopCount++
                         }
                         return JudgeResult(
                             Judgment.PERFECT, null, NoteColor.DON, false, fromRollOrBalloon = true,
@@ -283,20 +340,25 @@ class JudgeEngine(
                 combo++
                 perfectCount++
                 score += if (note.big && r.bigCompleted) baseScorePerNote * 2 else baseScorePerNote
+                gauge = (gauge + gaugePerNote).coerceAtMost(100.0)
             }
             Judgment.GOOD -> {
                 combo++
                 goodCount++
                 score += (baseScorePerNote / 2) * if (note.big) 2 else 1
+                gauge = (gauge + gaugePerNote * 0.5).coerceAtMost(100.0)
             }
             // 不可 → **断连击**、得 0 分（官方）
             Judgment.POOR -> {
                 combo = 0
                 poorCount++
+                gauge = (gauge - gaugePerNote * damageRate).coerceAtLeast(0.0)
             }
             Judgment.MISS -> {
                 combo = 0
                 missCount++
+                // 完全没打到 = 魂条也扣（与不可同量）
+                gauge = (gauge - gaugePerNote * damageRate).coerceAtLeast(0.0)
             }
         }
         maxCombo = maxOf(maxCombo, combo)

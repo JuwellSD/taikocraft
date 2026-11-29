@@ -3,41 +3,62 @@ package top.drawtwice.taikocraft.client
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
+import net.minecraft.resources.ResourceLocation
+import top.drawtwice.taikocraft.TaikoCraft
+import top.drawtwice.taikocraft.chart.ScoreStore
 import top.drawtwice.taikocraft.judge.JudgeEngine
 import top.drawtwice.taikocraft.judge.ResultGrade
+import kotlin.math.sin
 
 /**
- * 结算画面。
+ * 结算画面 —— 按 OpenTaiko `results_regular` 复刻（1P）。
  *
- * ## 评价体系（官方太鼓达人）
+ * ## 数据来源（不是自己编的）
+ * ```
+ * Modules/ROActivities/results_regular/Config/layout.json      (1920×1080)
+ * Modules/ROActivities/results_regular/Config/animation.json   (时间轴，毫秒)
+ * Modules/ROActivities/results_regular/Script.lua              (绘制顺序)
+ * ```
  *
- * **通关状态（王冠）**
- * | 图标 | 状态 | 条件 |
- * |---|---|---|
- * | ⬜ 白 | 未通关 | 未达标 |
- * | 🟥 赤 | 通关 | 血条达标 |
- * | 🟨 金 | 全连 FC | 无「不可」/Miss |
- * | 🌈 虹 | 全良 Perfect | 无「不可」/Miss 且无「可」 |
- *
- * **分数等级（粋 / 雅 / 極）**
- * | 名称 | 阈值 |
+ * ## 1P 关键坐标（layout.json 的 x/y 第 1 个值）
+ * | 元素 | 坐标 |
  * |---|---|
- * | 白粋 | 500000 |
- * | 銅粋 | 600000 |
- * | 銀粋 | 700000 |
- * | 金雅 | 800000 |
- * | 桃雅 | 900000 |
- * | 紫雅 | 950000 |
- * | 虹極 | 理论满分 |
+ * | 曲名 | 960, 45（居中，字号 37） |
+ * | 难度圈 | 338, 258（scale 1.0） |
+ * | 魂条框 | 10061, 270 → 1P 实际用 `Gauge.png` 面板上的位置 |
+ * | 良/可/不可 数字 | 750, 378 / 434 / 491（右对齐） |
+ * | 连打 / 连击 | 750, 562 / 611 |
+ * | 分数 | 465, 390（间隔 48px/位） |
+ * | 分数等级徽章 | 350, 630 |
+ * | 王冠 | 530, 870 |
+ *
+ * ## 时间轴（animation.json）
+ * ```
+ * 魂条   : 2000ms 开始，每 2% 一段 59ms
+ * 数字   : 3000ms 开始，每行 420ms
+ * 分数   : 数字行后 4 行 + 840ms
+ * 徽章   : 分数 + 1000ms
+ * 王冠   : 分数 + 2500ms
+ * 通关   : 10275ms 开始（角色/气泡/礼花）
+ * ```
+ *
+ * ## 跳过
+ * 任意键 / 点击 → 跳到通关时刻；再按一次 → 返回选曲。
  */
 class ResultScreen(
     private val judge: JudgeEngine,
     private val assisted: Boolean,
+    private val songTitle: String,
+    private val difficultyName: String,
+    private val course: Int,
+    private val level: Int,
     private val previous: Screen? = null,
 ) : TaikoScreenBase(Component.literal("结算")) {
 
+    // ================= 结算状态 =================
+
     private val clearStatus: ResultGrade.ClearStatus = ResultGrade.clearStatus(
-        cleared = true,          // 暂不实现血条，默认达标
+        cleared = judge.isCleared,
         assisted = assisted,
         missCount = judge.poorCount + judge.missCount,
         goodCount = judge.goodCount,
@@ -46,77 +67,469 @@ class ResultScreen(
     private val scoreRank: ResultGrade.ScoreRank =
         ResultGrade.scoreRank(judge.currentScore, judge.maxScore)
 
+    /** 结算动画时钟（毫秒，从进入界面开始） */
+    private var clock = 0.0
+    private var lastFrameNanos = System.nanoTime()
+
+    /** 已经跳过过动画（下一次按键返回选曲） */
+    private var skipped = false
+
+    // ================= 时间轴（OpenTaiko animation.json）=================
+
+    /** 魂条结束的段数：每段 2% */
+    private val endSegments: Int = (judge.gauge / 2.0).toInt().coerceIn(0, 50)
+
+    private val times = object {
+        val numbers: Double = NUMBERS_START + endSegments * NUMBERS_GAUGE_MS
+        val score: Double = numbers + NUMBERS_ROW * SCORE_AFTER_ROWS + SCORE_DELAY
+        val rank: Double = score + BADGES_RANK_DELAY
+        val crown: Double = score + BADGES_CROWN_DELAY
+        val clear: Double = CLEAR_START + endSegments * CLEAR_GAUGE_MS
+    }
+
+    private companion object {
+        // animation.json 数值
+        const val GAUGE_START = 2000.0
+        const val GAUGE_SEGMENT = 59.0
+        const val NUMBERS_START = 3000.0
+        const val NUMBERS_GAUGE_MS = 59.0
+        const val NUMBERS_ROW = 420.0
+        const val NUMBERS_POP = 135.0
+        const val NUMBERS_POP_FROM = 1.3
+        const val SCORE_AFTER_ROWS = 4
+        const val SCORE_DELAY = 840.0
+        const val SCORE_GROW = 270.0
+        const val SCORE_GROW_BY = 0.65
+        const val SCORE_SETTLE = 90.0
+        const val SCORE_SETTLE_BY = 0.1
+        const val BADGES_RANK_DELAY = 1000.0
+        const val BADGES_CROWN_DELAY = 2500.0
+        const val BADGES_FADE = 180.0
+        const val BADGES_DIP = 90.0
+        const val BADGES_GROW_BY = 1.4
+        const val CLEAR_START = 10275.0
+        const val CLEAR_GAUGE_MS = 66.0
+
+        /** 分数位数间隔（layout.json `score.interval = [48, 0]`） */
+        const val SCORE_INTERVAL = 48
+
+        /** 数字位数间隔（layout.json `numbers.interval = [30, 0]`） */
+        const val NUM_INTERVAL = 30
+
+        /** 等级数字每位的真实宽度（Difficulty/Level/N.png） */
+        val LEVEL_DIGIT_W = intArrayOf(36, 27, 34, 34, 35, 35, 36, 35, 36, 36)
+    }
+
+    /**
+     * 构造时立刻记录成绩。
+     *
+     * ⚠️ **不能放在 `init()` 里** —— `Screen.init()` 在窗口尺寸变化时会被重新调用，
+     * 放在那里会导致同一局成绩被重复写入。
+     */
+    init {
+        ScoreStore.append(
+            ScoreStore.Record(
+                title = songTitle,
+                difficulty = difficultyName,
+                level = level,
+                score = judge.currentScore,
+                perfect = judge.perfectCount,
+                good = judge.goodCount,
+                poor = judge.poorCount,
+                miss = judge.missCount,
+                maxCombo = judge.maxComboSeen,
+                clearStatus = clearStatus.displayName,
+                scoreRank = scoreRank.displayName,
+            ),
+        )
+        lastFrameNanos = System.nanoTime()
+    }
+
+    override fun init() {
+        super.init()
+        lastFrameNanos = System.nanoTime()
+    }
+
     override fun renderBackdrop(g: GuiGraphics) {
-        g.fill(0, 0, width, height, 0xFF0A0A10.toInt())
+        // 天空（Sky_1P 1920×1080）
+        TexDraw.full(g, ResultTextures.sky, 0, 0, width, height, 1920, 1080)
     }
 
     override fun renderContent(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
+        // ---- 推进时钟 ----
+        val now = System.nanoTime()
+        val dtMs = (now - lastFrameNanos) / 1_000_000.0
+        lastFrameNanos = now
+        clock += dtMs.coerceIn(0.0, 100.0)
+        // 未跳过时，播到通关时刻自动进入「可返回」状态
+        if (!skipped && clock >= times.clear) skipped = true
+
         val s = width / 1920f
         fun px(v: Int) = (v * s).toInt()
 
-        val cx = width / 2
-        var y = px(120)
+        // ---- 云（缓慢横移）----
+        val cloudOff = (clock / 1000.0 * 50).toInt()
+        drawScrolling(g, ResultTextures.clouds, cloudOff % 1920, s)
+        drawScrolling(g, ResultTextures.cloudsSmall, (cloudOff * 1.6).toInt() % 1920, s)
 
-        // ---- 标题 ----
-        g.drawCenteredString(font, "演奏结果", cx, y, 0xFFFFFFFF.toInt())
-        y += px(70)
+        // ---- 曲名（Header 顶部）----
+        g.drawCenteredString(font, songTitle, width / 2, px(38), 0xFFFFFFFF.toInt())
 
-        // ---- 分数 ----
-        val scoreText = String.format("%,d", judge.currentScore)
-        g.drawCenteredString(font, scoreText, cx, y, 0xFFFFD24A.toInt())
-        y += px(50)
+        // ---- 面板（Panel.png 1920×1080，纯叠加层）----
+        TexDraw.full(g, ResultTextures.panel, 0, 0, width, height, 1920, 1080)
 
-        // ---- 分数等级（粋 / 雅 / 極）----
-        val rankColor = when (scoreRank) {
-            ResultGrade.ScoreRank.NONE -> 0xFF666666.toInt()
-            ResultGrade.ScoreRank.WHITE_SUI -> 0xFFFFFFFF.toInt()
-            ResultGrade.ScoreRank.COPPER_SUI -> 0xFFC87941.toInt()
-            ResultGrade.ScoreRank.SILVER_SUI -> 0xFFC0C0C8.toInt()
-            ResultGrade.ScoreRank.GOLD_GA -> 0xFFFFD24A.toInt()
-            ResultGrade.ScoreRank.PEACH_GA -> 0xFFFF9EC4.toInt()
-            ResultGrade.ScoreRank.PURPLE_GA -> 0xFFB978E8.toInt()
-            ResultGrade.ScoreRank.RAINBOW_KYOKU -> 0xFF7FE8FF.toInt()
-        }
-        g.drawCenteredString(font, scoreRank.displayName, cx, y, rankColor)
-        y += px(50)
+        // ---- 难度圈 + 等级 ----
+        drawDifficulty(g, s)
 
-        // ---- 通关状态（王冠）----
-        val crown = when (clearStatus) {
-            ResultGrade.ClearStatus.NOT_CLEARED -> "⬜ 未通关"
-            ResultGrade.ClearStatus.ASSISTED -> "🟦 辅助通关"
-            ResultGrade.ClearStatus.CLEARED -> "🟥 通关"
-            ResultGrade.ClearStatus.FULL_COMBO -> "🟨 全连"
-            ResultGrade.ClearStatus.PERFECT -> "🌈 全良"
-        }
-        g.drawCenteredString(font, crown, cx, y, 0xFFFFFFFF.toInt())
-        y += px(80)
+        // ---- 魂条 ----
+        if (clock >= GAUGE_START) drawGauge(g, s)
 
-        // ---- 判定统计 ----
-        val lh = px(34)
-        val leftX = cx - px(300)
-        g.drawString(font, "良  ${judge.perfectCount}", leftX, y, 0xFFFFD24A.toInt())
-        g.drawString(font, "可  ${judge.goodCount}", leftX + px(200), y, 0xFFFFFFFF.toInt())
-        g.drawString(font, "不可 ${judge.poorCount}", leftX + px(400), y, 0xFFAAAAAA.toInt())
-        y += lh
-        g.drawString(font, "最大连击  ${judge.maxComboSeen}", leftX, y, 0xFF7FE87F.toInt())
-        g.drawString(font, "理论满分  ${String.format("%,d", judge.maxScore)}", leftX + px(400), y, 0xFF888888.toInt())
+        // ---- 统计数字（逐行弹出）----
+        drawNumberRows(g, s)
+
+        // ---- 分数（逐位滚动）----
+        if (clock >= times.score) drawScore(g, s)
+
+        // ---- 分数等级徽章（7 列 × 4 行精灵表）----
+        if (clock >= times.rank) drawRankBadge(g, s)
+
+        // ---- 王冠（4 列 × 4 行精灵表）----
+        if (clock >= times.crown) drawCrown(g, s)
 
         // ---- 底部提示 ----
         g.drawCenteredString(
-            font, "Enter / ESC 返回选曲",
-            cx, height - px(80), 0xFF888888.toInt(),
+            font,
+            if (clock < times.clear) "任意键跳过" else "Enter / ESC 返回选曲",
+            width / 2, height - px(60),
+            0xFF888888.toInt(),
         )
     }
 
+    // ================= 背景 =================
+
+    /** 横向无缝滚动的整屏贴图（贴图宽 3743，画两遍保证接缝） */
+    private fun drawScrolling(g: GuiGraphics, tex: ResourceLocation, offset: Int, s: Float) {
+        val dw = (3743 * s).toInt()
+        TexDraw.full(g, tex, -offset, 0, dw, height, 3743, 1080)
+        if (dw - offset < width) {
+            TexDraw.full(g, tex, dw - offset, 0, dw, height, 3743, 1080)
+        }
+    }
+
+    // ================= 难度 =================
+
+    private fun drawDifficulty(g: GuiGraphics, s: Float) {
+        val cx = (338 * s).toInt()
+        val cy = (258 * s).toInt()
+        val tex = when (course.coerceIn(0, 4)) {
+            0 -> ResultTextures.diff0
+            1 -> ResultTextures.diff1
+            2 -> ResultTextures.diff2
+            3 -> ResultTextures.diff3
+            else -> ResultTextures.diff4
+        }
+        TexDraw.full(g, tex, cx - (60 * s).toInt(), cy - (50 * s).toInt(),
+            (120 * s).toInt(), (100 * s).toInt(), 120, 100)
+
+        // 等级数字（Difficulty/Level/N.png，尺寸不一，按各自真实宽度画）
+        val digits = level.toString()
+        var x = cx.toFloat()
+        for (ch in digits) {
+            val idx = ch - '0'
+            if (idx !in 0..9) continue
+            val tw = LEVEL_DIGIT_W[idx]
+            val dw = (tw * s).toInt()
+            val dh = (51 * s).toInt()
+            if (dw <= 0) continue
+            TexDraw.full(g, ResultTextures.levelDigits[idx], x.toInt() - dw / 2, cy - dh / 2,
+                dw, dh, tw, 51)
+            x += dw * 0.5f
+        }
+    }
+
+    // ================= 魂条 =================
+
+    private fun drawGauge(g: GuiGraphics, s: Float) {
+        // OpenTaiko 1P：Gauge.png 750×80 画在 Panel.png 指定位置
+        // layout.json 的 gauge_frame x=10061 表示 2P 才用，1P 直接用 Panel.png 自带框
+        // 我们把魂条画在 (152, 300)，宽度 750，与 layout.json 的 gauge.x/y 一致
+        val gx = (152 * s).toInt()
+        val gy = (300 * s).toInt()
+        val gw = (750 * s).toInt()
+        val gh = (80 * s).toInt()
+
+        // 底
+        TexDraw.full(g, ResultTextures.gaugeBase, gx, gy, gw, gh, 750, 80)
+
+        // 填充：按段数增长
+        val segs = if (clock < GAUGE_START) 0 else
+            ((clock - GAUGE_START) / GAUGE_SEGMENT).toInt().coerceIn(0, endSegments)
+        val pct = segs * 2 / 100.0
+        if (pct > 0.0) {
+            val fw = (750 * pct).toInt()
+            val dw = (gw * pct).toInt()
+            if (fw > 0 && dw > 0) {
+                TexDraw.sub(g, ResultTextures.gauge, gx, gy, dw, gh, 0, 0, fw, 80, 750, 80)
+            }
+        }
+
+        // 通关线
+        val normaX = gx + (gw * (judge.norma / 100.0)).toInt()
+        g.fill(normaX - 1, gy, normaX + 1, gy + gh, 0xCCFFFFFF.toInt())
+    }
+
+    // ================= 数字行 =================
+
+    /**
+     * 6 行统计数字（良 / 可 / 不可 / 连打 / 连击 / 气球）。
+     *
+     * 数字用的是 `Number.png`：462×100 = 11 列 × 2 行，
+     * 上排 0-9 下排空白（OpenTaiko 原图如此）。
+     */
+    private fun drawNumberRows(g: GuiGraphics, s: Float) {
+        val rows = intArrayOf(
+            judge.perfectCount,
+            judge.goodCount,
+            judge.poorCount,
+            judge.rollCount,
+            judge.maxComboSeen,
+            judge.balloonPopCount,
+        )
+        val ys = intArrayOf(378, 434, 491, 562, 611, 668)
+
+        for ((i, value) in rows.withIndex()) {
+            val t0 = times.numbers + NUMBERS_ROW * i
+            if (clock < t0) break
+            val pop = popAt(t0)
+            val y = (ys[i] * s).toInt()
+            // 右对齐：最后一位的左边缘在 x = 750 往左
+            drawDigits(g, 750.0, y.toDouble() / s, value, NUM_INTERVAL.toDouble(), 1.0 / 11.0, pop, s)
+        }
+    }
+
+    /** 分数（逐位滚动，从右侧滑入） */
+    private fun drawScore(g: GuiGraphics, s: Float) {
+        val t = clock - times.score
+        val pop = when {
+            t <= SCORE_GROW -> 1 + sin(t / 1.5 * Math.PI / 180) * SCORE_GROW_BY
+            t <= SCORE_GROW + SCORE_SETTLE -> 1 - sin((t - SCORE_GROW) * Math.PI / 180) * SCORE_SETTLE_BY
+            else -> 1.0
+        }
+        val scoreText = judge.currentScore.toString()
+        // Score_Number.png 700×84 = 10 列，从最低位往左画
+        val y = 390.0
+        var x = 465.0
+        val col = 700 / 10
+        for (i in scoreText.indices.reversed()) {
+            val ch = scoreText[i]
+            val idx = ch - '0'
+            if (idx !in 0..9) continue
+            TexDraw.sub(
+                g, ResultTextures.scoreNumber,
+                (x * s).toInt() - (col * s * pop / 2).toInt(),
+                (y * s).toInt() - (84 * s * pop / 2).toInt(),
+                (col * s * pop).toInt(), (84 * s * pop).toInt(),
+                idx * col, 0, col, 84, 700, 84,
+            )
+            x -= SCORE_INTERVAL * pop
+        }
+    }
+
+    /**
+     * 数字逐位绘制（右对齐）。
+     *
+     * @param rightX  右边缘（设计坐标 1920 基准）
+     * @param y       中心 Y（设计坐标）
+     * @param value   数值
+     * @param interval 位间隔（设计坐标）
+     * @param cellRatio 单元格宽 / 贴图总宽
+     * @param pop     弹出缩放
+     */
+    private fun drawDigits(
+        g: GuiGraphics, rightX: Double, y: Double,
+        value: Int, interval: Double, cellRatio: Double, pop: Double, s: Float,
+    ) {
+        val text = value.toString()
+        val cellW = (462 * cellRatio).toInt()   // 42
+        val cellH = 50                          // Number.png 高 100，两行取上排
+        var x = rightX
+        for (ch in text.reversed()) {
+            val idx = ch - '0'
+            if (idx !in 0..9) continue
+            TexDraw.sub(
+                g, ResultTextures.number,
+                (x * s).toInt() - (cellW * s * pop).toInt(),
+                (y * s).toInt() - (cellH * s * pop / 2).toInt(),
+                (cellW * s * pop).toInt(), (cellH * s * pop).toInt(),
+                idx * cellW, 0, cellW, cellH, 462, 100,
+            )
+            x -= interval * pop
+        }
+    }
+
+    /** 弹出缩放：1.3 → 1.0，135ms 内 */
+    private fun popAt(t0: Double): Double {
+        val t = clock - t0
+        if (t < 0 || t > NUMBERS_POP) return 1.0
+        return NUMBERS_POP_FROM - sin(t * 90 / NUMBERS_POP * Math.PI / 180) * (NUMBERS_POP_FROM - 1)
+    }
+
+    // ================= 徽章 =================
+
+    /**
+     * 分数等级徽章：`ScoreRankEffect.png` 2405×1164 = **7 列 × 4 行**。
+     *
+     * 列 = 档位（E / D / C / B / A / S / Ω），行 = 循环闪烁帧。
+     * OpenTaiko 的 `drawRank` 用 `sheetCell(tex.rank, x, y, 7, 4, rank-1, flashRow, ...)`。
+     *
+     * 我们的档位 0..7 对应列 0..6（`NONE` 不画）。
+     */
+    private fun drawRankBadge(g: GuiGraphics, s: Float) {
+        val rankIdx = when (scoreRank) {
+            ResultGrade.ScoreRank.NONE -> return
+            ResultGrade.ScoreRank.WHITE_SUI -> 0
+            ResultGrade.ScoreRank.COPPER_SUI -> 1
+            ResultGrade.ScoreRank.SILVER_SUI -> 2
+            ResultGrade.ScoreRank.GOLD_GA -> 3
+            ResultGrade.ScoreRank.PEACH_GA -> 4
+            ResultGrade.ScoreRank.PURPLE_GA -> 5
+            ResultGrade.ScoreRank.RAINBOW_KYOKU -> 6
+        }
+        val t = clock - times.rank
+        val (scale, _) = badgeScale(t)
+        // 闪烁行：每 40ms 换一行，循环 3000ms
+        val flashRow = ((clock % 3000) / 40).toInt() % 4
+
+        val cellW = 2405 / 7   // 343
+        val cellH = 1164 / 4   // 291
+        val cx = 350
+        val cy = 630
+        val dstW = (cellW * scale * s).toInt()
+        val dstH = (cellH * scale * s).toInt()
+        TexDraw.sub(
+            g, ResultTextures.rankEffect,
+            (cx * s).toInt() - dstW / 2, (cy * s).toInt() - dstH / 2, dstW, dstH,
+            rankIdx * cellW, flashRow * cellH, cellW, cellH, 2405, 1164,
+        )
+    }
+
+    /**
+     * 王冠：`CrownEffect.png` 680×672 = **4 列 × 4 行**。
+     *
+     * 列 = 通关状态（辅助 / 通关 / 全连 / 全良），行 = 闪烁帧。
+     */
+    private fun drawCrown(g: GuiGraphics, s: Float) {
+        val col = when (clearStatus) {
+            ResultGrade.ClearStatus.NOT_CLEARED -> return
+            ResultGrade.ClearStatus.ASSISTED -> 0
+            ResultGrade.ClearStatus.CLEARED -> 1
+            ResultGrade.ClearStatus.FULL_COMBO -> 2
+            ResultGrade.ClearStatus.PERFECT -> 3
+        }
+        val t = clock - times.crown
+        val (scale, _) = badgeScale(t)
+        val flashRow = ((clock % 3000) / 40).toInt() % 4
+
+        val cellW = 680 / 4   // 170
+        val cellH = 672 / 4   // 168
+        val cx = 530
+        val cy = 870
+        val dstW = (cellW * scale * s).toInt()
+        val dstH = (cellH * scale * s).toInt()
+        TexDraw.sub(
+            g, ResultTextures.crownEffect,
+            (cx * s).toInt() - dstW / 2, (cy * s).toInt() - dstH / 2, dstW, dstH,
+            col * cellW, flashRow * cellH, cellW, cellH, 680, 672,
+        )
+    }
+
+    /** 徽章入场缩放（OpenTaiko `badge()`）：0 → 1.4+ → 1 */
+    private fun badgeScale(t: Double): Pair<Double, Double> {
+        if (t < 0) return 1.0 to 0.0
+        return if (t <= BADGES_FADE) {
+            (1 + sin((t + BADGES_DIP) / 1.5 * Math.PI / 180) * BADGES_GROW_BY) to (t / BADGES_FADE)
+        } else if (t <= BADGES_FADE + BADGES_DIP) {
+            (0.5 + sin((t - BADGES_FADE) * Math.PI / 180) * 0.5) to 1.0
+        } else {
+            1.0 to 1.0
+        }
+    }
+
+    // ================= 输入 =================
+
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
+        // 第一次：跳过动画
+        if (!skipped && clock < times.clear) {
+            clock = times.clear
+            skipped = true
+            return true
+        }
+        // 第二次（或动画已放完）：返回选曲
         when (keyCode) {
             257, 335, 256 -> {
                 minecraft?.setScreen(previous ?: SongSelectScreen(null))
                 return true
             }
         }
+        // 其它键也当跳过
+        if (!skipped) {
+            clock = times.clear
+            skipped = true
+            return true
+        }
         return super.keyPressed(keyCode, scanCode, modifiers)
     }
 
+    override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
+        if (!skipped && clock < times.clear) {
+            clock = times.clear
+            skipped = true
+            return true
+        }
+        return super.mouseClicked(mouseX, mouseY, button)
+    }
+
     override fun isPauseScreen(): Boolean = false
+}
+
+/**
+ * 结算界面贴图。
+ *
+ * 全部来自 OpenTaiko `Modules/ROActivities/results_regular/Textures/`。
+ */
+object ResultTextures {
+    private fun tex(path: String) =
+        ResourceLocation.fromNamespaceAndPath(TaikoCraft.MOD_ID, "textures/result/$path")
+
+    // ---- 背景 ----
+    val sky = tex("Background/Sky_1P.png")                       // 1920×1080
+    val clouds = tex("Background/Clouds_1P.png")                 // 3743×1080
+    val cloudsSmall = tex("Background/Clouds_Small_1P.png")      // 3743×1080
+
+    // ---- 面板 ----
+    val panel = tex("Panel.png")                                 // 1920×1080
+
+    // ---- 魂条 ----
+    val gauge = tex("Gauge.png")                                 // 750×80
+    val gaugeBase = tex("Gauge_Base.png")                        // 750×80
+
+    // ---- 数字 ----
+    val number = tex("Number.png")                               // 462×100 = 11×2
+    val scoreNumber = tex("Score_Number.png")                    // 700×84 = 10×1
+
+    // ---- 徽章 ----
+    val rankEffect = tex("ScoreRankEffect.png")                  // 2405×1164 = 7×4
+    val crownEffect = tex("CrownEffect.png")                     // 680×672 = 4×4
+
+    // ---- 难度 ----
+    val diff0 = tex("Difficulty/0.png")
+    val diff1 = tex("Difficulty/1.png")
+    val diff2 = tex("Difficulty/2.png")
+    val diff3 = tex("Difficulty/3.png")
+    val diff4 = tex("Difficulty/4.png")
+
+    /** 等级数字 0..9（Difficulty/Level/N.png，尺寸不一，统一按 36×51 画） */
+    val levelDigits: Array<ResourceLocation> = Array(10) { i ->
+        tex("Difficulty/Level/$i.png")
+    }
 }
