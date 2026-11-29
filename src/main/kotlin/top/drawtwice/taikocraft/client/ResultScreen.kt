@@ -492,8 +492,8 @@ class ResultScreen(
             skipped = true
             return true
         }
-        // 第二次起：任意键返回选曲（坠尔手感：不需要对准特定键）
-        minecraft?.setScreen(previous ?: SongSelectScreen(null))
+        // 第二次起：任意键**返回选曲**（不回难度选择，省一次按键）
+        minecraft?.setScreen(SongSelectScreen(null))
         return true
     }
 
@@ -503,7 +503,7 @@ class ResultScreen(
             skipped = true
             return true
         }
-        minecraft?.setScreen(previous ?: SongSelectScreen(null))
+        minecraft?.setScreen(SongSelectScreen(null))
         return true
     }
 
