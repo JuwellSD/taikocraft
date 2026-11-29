@@ -232,18 +232,37 @@ class ResultScreen(
             (120 * s).toInt(), (100 * s).toInt(), 120, 100)
 
         // 等级数字（Difficulty/Level/N.png，尺寸不一，按各自真实宽度画）
-        val digits = level.toString()
-        var x = cx.toFloat()
-        for (ch in digits) {
+        //
+        // 严格照 OpenTaiko `drawDifficulty`：
+        //   1. 先算整组宽度 w = Σ(prev*0.5) + 末位宽
+        //   2. 起点 cx = x - w/2（**整组居中**在难度圈上）
+        //   3. 每位相对前一位右移 prev*0.5（数字互相重叠一半）
+        val digits = level.toString().filter { it in '0'..'9' }
+        if (digits.isEmpty()) return
+        var totalW = 0.0
+        var prevW = 0
+        for ((i, ch) in digits.withIndex()) {
             val idx = ch - '0'
-            if (idx !in 0..9) continue
+            if (i > 0) totalW += prevW * 0.5
+            prevW = LEVEL_DIGIT_W[idx]
+        }
+        totalW += prevW
+
+        var x = cx - totalW * s / 2
+        prevW = 0
+        for ((i, ch) in digits.withIndex()) {
+            val idx = ch - '0'
+            if (i > 0) x += prevW * 0.5f * s
             val tw = LEVEL_DIGIT_W[idx]
             val dw = (tw * s).toInt()
             val dh = (51 * s).toInt()
-            if (dw <= 0) continue
-            TexDraw.full(g, ResultTextures.levelDigits[idx], x.toInt() - dw / 2, cy - dh / 2,
-                dw, dh, tw, 51)
-            x += dw * 0.5f
+            if (dw > 0) {
+                TexDraw.full(
+                    g, ResultTextures.levelDigits[idx],
+                    x.toInt(), cy - dh / 2, dw, dh, tw, 51,
+                )
+            }
+            prevW = tw
         }
     }
 
