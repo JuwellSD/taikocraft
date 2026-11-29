@@ -92,6 +92,41 @@ class JudgeEngine(
     private val pendingBig = HashMap<Int, PendingBig>()
     private val lastPressAt = HashMap<Side, Double>()
 
+    /**
+     * 连打变红等级（每条连打独立）。
+     *
+     * 官方逻辑（`CStagePlayScreenCommon.tRollProcess`）：
+     * ```
+     * 每打中一下： RollEffectLevel += 10（上限 100）
+     *              RollInputTime = 150ms（满 100 时 = 1500ms）
+     * 计时到点：   每帧 RollEffectLevel -= 1（60fps）
+     * ```
+     * 颜色（`CStagePlayDrumsScreen`）：
+     * ```
+     * f = 1 - 0.95 * (RollEffectLevel / 100)
+     * R = 1, G = B = f      // 越红 = f 越小
+     * ```
+     */
+    private val rollEffectLevel = IntArray(rolls.size)
+    /** 每条连打的衰减计时（谱面毫秒，到 0 时开始掉等级） */
+    private val rollInputTime = DoubleArray(rolls.size)
+    /** 每条连打的连续击打数（显示用） */
+    private val rollHitCount = IntArray(rolls.size)
+
+    fun rollEffectOf(index: Int): Int =
+        if (index in rollEffectLevel.indices) rollEffectLevel[index] else 0
+
+    fun rollHitCountOf(index: Int): Int =
+        if (index in rollHitCount.indices) rollHitCount[index] else 0
+
+    /**
+     * 连打变红的着色因子（1.0 = 原色，0.05 = 最红）。
+     */
+    fun rollTintFactor(index: Int): Float {
+        val level = rollEffectOf(index).coerceIn(0, 100)
+        return (1.0 - 0.95 * level / 100.0).toFloat()
+    }
+
     private var combo = 0
     private var maxCombo = 0
     private var score = 0L
@@ -182,6 +217,13 @@ class JudgeEngine(
         rolls.firstOrNull { event.timeMs in it.startMs..it.endMs }?.let { roll ->
             score += 100
             rollCount++
+            val ri = rolls.indexOf(roll)
+            if (ri >= 0) {
+                rollEffectLevel[ri] = (rollEffectLevel[ri] + 10).coerceAtMost(100)
+                // 满 100 后保持 1500ms，否则 150ms
+                rollInputTime[ri] = if (rollEffectLevel[ri] >= 100) 1500.0 else 150.0
+                rollHitCount[ri]++
+            }
             return JudgeResult(
                 Judgment.PERFECT, null, event.color, roll.big, fromRollOrBalloon = true,
                 side = event.side, player = roll.player,
@@ -302,6 +344,9 @@ class JudgeEngine(
         return lo
     }
 
+    /** 上次 advanceTo 的谱面时间（用于按真实时间差衰减，不能假设 60fps） */
+    private var lastAdvanceMs = -1.0
+
     fun advanceTo(timeMs: Double) {
         while (advanceCursor < notes.size) {
             val i = advanceCursor
@@ -312,6 +357,31 @@ class JudgeEngine(
             pendingBig.remove(i)
             combo = 0
             missCount++
+        }
+
+        // 连打变红衰减。
+        //
+        // 官方是 60fps 下每帧 -1；这里是 MC，帧率可能 60 也可能 200+，
+        // 所以按**真实经过时间**折算：每 16.67ms 掉 1 级。
+        // RollInputTime 是「保持多久不掉」的窗口，窗口没走完就不掉。
+        val dt = if (lastAdvanceMs < 0) 0.0 else (timeMs - lastAdvanceMs).coerceIn(0.0, 200.0)
+        lastAdvanceMs = timeMs
+        if (dt > 0.0) {
+            for (i in rollEffectLevel.indices) {
+                if (rollEffectLevel[i] <= 0) continue
+                if (rollInputTime[i] > 0.0) {
+                    rollInputTime[i] -= dt
+                    if (rollInputTime[i] > 0.0) continue
+                    // 窗口刚好走完，多余的时间用来衰减
+                    val overflow = -rollInputTime[i]
+                    rollInputTime[i] = 0.0
+                    val steps = (overflow / 16.67).toInt()
+                    if (steps > 0) rollEffectLevel[i] = (rollEffectLevel[i] - steps).coerceAtLeast(0)
+                } else {
+                    val steps = (dt / 16.67).toInt()
+                    if (steps > 0) rollEffectLevel[i] = (rollEffectLevel[i] - steps).coerceAtLeast(0)
+                }
+            }
         }
 
         // 气球状态迁移

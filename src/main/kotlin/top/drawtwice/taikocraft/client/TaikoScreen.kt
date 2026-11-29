@@ -236,15 +236,80 @@ class TaikoScreen(
 
     private fun drawRolls(g: GuiGraphics, now: Double) {
         val skin = NoteStyleManager.skin()
-        for (roll in session.chart.rolls) {
+        for ((i, roll) in session.chart.rolls.withIndex()) {
             if (roll.endMs < now - 300) continue
             if (roll.player == 2 && !show2P) continue
             val y = if (roll.player == 1) noteOriginY1P else noteOriginY2P
+
+            // 变红档位（0..10）：level 0..100 每 10 一档
+            val tintStep = (session.judge.rollEffectOf(i) / 10)
+                .coerceIn(0, TaikoGameTextures.ROLL_TINT_STEPS - 1)
+            val tex = if (tintStep == 0) skin.rolls else skin.rollsTint
+            val vOffset = if (tintStep == 0) 0 else tintStep * skin.noteCell
+            val texH = if (tintStep == 0) skin.noteCell
+            else skin.noteCell * TaikoGameTextures.ROLL_TINT_STEPS
+
             drawSegment(
                 g, now, roll.startMs, roll.endMs,
-                skin.rolls, skin.rollsCols,
+                tex, skin.rollsCols,
                 if (roll.big) 1 else 0, y, bpmAt(roll.startMs),
-                skin.rollsCols * skin.noteCell, skin.noteCell,
+                skin.rollsCols * skin.noteCell, texH, vOffset,
+            )
+
+            // 连打计数（正在敲的连打才显示）
+            val hits = session.judge.rollHitCountOf(i)
+            if (hits > 0 && now >= roll.startMs && now <= roll.endMs + 300) {
+                drawRollCount(g, hits, y)
+            }
+        }
+    }
+
+    /**
+     * 连打计数。
+     *
+     * 贴图：`number_roll.png`（950×113 = 10 列 × 1 行，0-9）。
+     * 坐标来源 `GameConfig.ini`：
+     * ```
+     * Game_Balloon_Roll_Number_X = 383,383
+     * Game_Balloon_Roll_Number_Y = 209,986
+     * Game_Balloon_Number_Interval = 83,0
+     * ```
+     * OpenTaiko 的 `tTextDisplay` 以**中心**为基准向两边展开每一位。
+     */
+    /**
+     * 连打计数 —— 画在连打头部**正上方**。
+     *
+     * 贴图：`number_roll.png`（950×113 = 10 列 × 1 行，0-9）。
+     * OpenTaiko 的 `tTextDisplay` 以中心为基准向两边展开：
+     * ```
+     * offset = j - (nums.Length / 2.0f)
+     * x = centerX - interval * offset
+     * ```
+     * 位间隔取 `Game_Balloon_Number_Interval[0] = 83`（1920 基准设计像素）。
+     */
+    private fun drawRollCount(g: GuiGraphics, count: Int, noteY: Int) {
+        val digits = count.toString()
+        val cellW = 95          // 950 / 10
+        val cellH = 113
+
+        val scale = noteSize / 195f          // 设计像素 → 屏幕像素
+        val cx = noteOriginX + noteSize / 2  // 连打头中心
+        val cy = noteY - (noteSize * 0.45f).toInt()   // 头部上方
+        val interval = 83 * scale
+
+        val n = digits.length
+        for ((j, ch) in digits.withIndex()) {
+            val idx = ch - '0'
+            if (idx !in 0..9) continue
+            val offset = j - (n / 2.0f)
+            val x = cx - (interval * offset).toInt()
+            val dw = (cellW * scale * 0.85f).toInt()
+            val dh = (cellH * scale * 0.85f).toInt()
+            if (dw <= 0 || dh <= 0) continue
+            TexDraw.sub(
+                g, TaikoGameTextures.numberRoll,
+                x - dw / 2, cy - dh / 2, dw, dh,
+                idx * cellW, 0, cellW, cellH, 950, 113,
             )
         }
     }
@@ -291,26 +356,25 @@ class TaikoScreen(
 
             when (state) {
                 JudgeEngine.BalloonState.POPPING -> {
-                    // 爆开：先放大膨胀，后段快速缩小到消失。
-                    // 不用 alpha（setShaderColor 对 blit 无效），改用尺寸变化表达「爆掉」。
+                    // 爆开：跟 OpenTaiko 一样用 `Breaking.png` 的 6 帧膨胀图。
+                    //
+                    // 原版 `CActImplBalloon.OnProgressDraw`：
+                    //   `sheet.t2DDraw(bx, y, new Rectangle(0, j * h, w, h))`
+                    // 帧是 **420×420 正方形**，在 1920 基准下按 1:1 像素绘制（不缩放）。
+                    // 我们的 noteSize 是 195 的设计像素再乘窗口缩放，
+                    // 所以等比例换算：420 × (noteSize / 195)。
                     val age = now - session.judge.balloonPopAtOf(i)
-                    val t = (age / 500.0).coerceIn(0.0, 1.0).toFloat()
-                    val scale = when {
-                        t < 0.35f -> 1f + t / 0.35f * 0.45f    // 1.00 → 1.45 膨胀
-                        else -> {
-                            val u = (t - 0.35f) / 0.65f         // 1.45 → 0 收缩
-                            (1.45f * (1f - u)).coerceAtLeast(0f)
-                        }
-                    }
-                    if (scale <= 0.02f) continue
-                    val dw = (balloonW * scale).toInt()
-                    val dh = (noteSize * scale).toInt()
-                    if (dw <= 0 || dh <= 0) continue
+                    val frame = ((age / 420.0) * NoteStyleManager.BALLOON_BREAKING_FRAMES)
+                        .toInt().coerceIn(0, NoteStyleManager.BALLOON_BREAKING_FRAMES - 1)
+                    val cell = NoteStyleManager.BALLOON_BREAKING_CELL
+                    val side = (cell * noteSize / 195f).toInt()
+                    if (side <= 0) continue
+                    // 原版按左上角贴，气球在帧内从左下往上长大
                     TexDraw.sub(
-                        g, skin.balloon,
-                        x + (balloonW - dw) / 2, y + (noteSize - dh) / 2, dw, dh,
-                        0, 0, skin.noteCell * 2, skin.noteCell,
-                        skin.balloonCols * skin.noteCell, skin.noteCell,
+                        g, skin.balloonBreaking,
+                        x, y, side, side,
+                        0, frame * cell, cell, cell,
+                        cell, cell * NoteStyleManager.BALLOON_BREAKING_FRAMES,
                     )
                 }
                 else -> {
@@ -355,13 +419,15 @@ class TaikoScreen(
         bpm: Double,
         texW: Int,
         texH: Int,
+        /** 源图纵向偏移（变红档位用） */
+        vOffset: Int = 0,
     ) {
         val headX = noteOriginX + (((startMs - now) * bpm / 240000.0) * interval).toInt()
         val tailX = noteOriginX + (((endMs - now) * bpm / 240000.0) * interval).toInt()
         val headCol = group * 3
         val bodyCol = headCol + 1
         val tailCol = headCol + 2
-        val cell = texH
+        val cell = 195   // 贴图单元格边长固定（变红表也是 195）
 
         // 身：从头部**中心**到尾部，拉伸
         val bodyLeft = max(headX + noteSize / 2, noteOriginX)
@@ -369,16 +435,16 @@ class TaikoScreen(
         if (bodyRight > bodyLeft) {
             TexDraw.sub(
                 g, tex, bodyLeft, y, bodyRight - bodyLeft, noteSize,
-                bodyCol * cell, 0, cell, cell, texW, texH,
+                bodyCol * cell, vOffset, cell, cell, texW, texH,
             )
         }
         // 头
         if (headX > noteOriginX - noteSize && headX < width) {
-            TexDraw.sub(g, tex, headX, y, noteSize, noteSize, headCol * cell, 0, cell, cell, texW, texH)
+            TexDraw.sub(g, tex, headX, y, noteSize, noteSize, headCol * cell, vOffset, cell, cell, texW, texH)
         }
         // 尾（贴一次，不再重复）
         if (tailX > noteOriginX - noteSize && tailX < width) {
-            TexDraw.sub(g, tex, tailX, y, noteSize, noteSize, tailCol * cell, 0, cell, cell, texW, texH)
+            TexDraw.sub(g, tex, tailX, y, noteSize, noteSize, tailCol * cell, vOffset, cell, cell, texW, texH)
         }
         @Suppress("UNUSED_VARIABLE") val unused = cols
     }

@@ -183,6 +183,12 @@ object TaikoGameTextures {
 
     // ---- 判定文字（Judge.png：150×700 = 1 列 × 5 行）----
     val judge = tex("opentaiko/judge.png")
+
+    /** 连打计数数字（950×113 = 10 列 × 1 行，来自 OpenTaiko `11_Balloon/Number_Roll.png`） */
+    val numberRoll = tex("original/number_roll.png")
+
+    /** 连打变红档位数（11 档：level 0,10,...,100） */
+    const val ROLL_TINT_STEPS = 11
 }
 
 /**
