@@ -475,55 +475,52 @@ class TaikoScreen(
             if (level > bright[idx]) bright[idx] = level.toFloat()
         }
 
-        // === 临时诊断：确认贴图档位是否在变 ===
-        if (bright.any { it > 0f }) {
-            val nowMs = System.currentTimeMillis()
-            if (nowMs - lastDrumLogMs >= 100L) {
-                lastDrumLogMs = nowMs
-                val kaTex = TaikoGameTextures.drumKaFade(bright[0].coerceAtLeast(0.01f))
-                val donTex = TaikoGameTextures.drumDonFade(bright[2].coerceAtLeast(0.01f))
-                top.drawtwice.taikocraft.TaikoCraft.LOGGER.info(
-                    "[drum] L_ka={} L_don={} | kaTex={} donTex={}",
-                    bright[0], bright[2], kaTex, donTex,
-                )
-            }
-        }
-
         // 鼓边（Ka）：区域 0 左、1 右
-        // 用**预烘焙的 21 档透明贴图**按亮度取档 —— 不依赖 setShaderColor
-        // （MC 1.21.1 的 blit 不读它，实测渐隐完全无效）。
+        // 用精灵表 + u 偏移取帧，整帧只绑定一次贴图
+        val kaTex = TaikoGameTextures.kaFadeStrip
         for (i in 0..1) {
             val level = bright[i]
             if (level <= 0f) continue
-            val tex = TaikoGameTextures.drumKaFade(level)
+            val step = TaikoGameTextures.fadeStep(level)
+            val uBase = step * TaikoGameTextures.FADE_CELL_W
             val halfX = sx(91)
             if (i == 0) {
                 TexDraw.sub(
-                    g, tex, ox, oy, halfX, h,
-                    0, 0, 91, 200, 180, 200,
+                    g, kaTex, ox, oy, halfX, h,
+                    uBase, 0, 91, 200,
+                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
+                    TaikoGameTextures.FADE_CELL_H,
                 )
             } else {
                 TexDraw.sub(
-                    g, tex, ox + halfX, oy, w - halfX, h,
-                    91, 0, 89, 200, 180, 200,
+                    g, kaTex, ox + halfX, oy, w - halfX, h,
+                    uBase + 91, 0, 89, 200,
+                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
+                    TaikoGameTextures.FADE_CELL_H,
                 )
             }
         }
         // 鼓面（Don）：区域 2 左、3 右
+        val donTex = TaikoGameTextures.donFadeStrip
         for (i in 0..1) {
             val level = bright[2 + i]
             if (level <= 0f) continue
-            val tex = TaikoGameTextures.drumDonFade(level)
+            val step = TaikoGameTextures.fadeStep(level)
+            val uBase = step * TaikoGameTextures.FADE_CELL_W
             val halfX = sx(91)
             if (i == 0) {
                 TexDraw.sub(
-                    g, tex, ox, oy, halfX, h,
-                    0, 0, 91, 200, 180, 200,
+                    g, donTex, ox, oy, halfX, h,
+                    uBase, 0, 91, 200,
+                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
+                    TaikoGameTextures.FADE_CELL_H,
                 )
             } else {
                 TexDraw.sub(
-                    g, tex, ox + halfX, oy, w - halfX, h,
-                    91, 0, 89, 200, 180, 200,
+                    g, donTex, ox + halfX, oy, w - halfX, h,
+                    uBase + 91, 0, 89, 200,
+                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
+                    TaikoGameTextures.FADE_CELL_H,
                 )
             }
         }
@@ -533,9 +530,6 @@ class TaikoScreen(
         /** 平面太鼓渐隐时长（毫秒）—— 坠尔要求 0.5 秒内完全消失 */
         const val PAD_FADE_MS = 500.0
     }
-
-    /** 诊断日志节流 */
-    private var lastDrumLogMs = 0L
 
     // ================= 判定文字 / 调试 =================
 

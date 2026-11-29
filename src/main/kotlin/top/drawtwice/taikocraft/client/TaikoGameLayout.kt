@@ -153,32 +153,29 @@ object TaikoGameTextures {
     /** 特效总时长（毫秒），7 帧均分 */
     const val EXPLOSION_MS = 210.0
 
-    // ---- 鼓高亮（预烘焙 21 档透明度）----
-    // 为什么不用 setShaderColor：MC 1.21.1 的 blit 走 RenderType 的固定顶点格式
-    // （POSITION_TEX，不含 COLOR），着色器直接采样贴图颜色，
-    // 完全不读 RenderSystem.setShaderColor。已用 javap 验证。
+    // ---- 鼓高亮（精灵表：21 档横向排列）----
     //
-    // 预先生成全部 ResourceLocation 常量：避免每帧字符串拼接 + 新建对象
-    // （200fps × 4 个区域 = 每秒 800 次构造，且可能影响贴图缓存命中）。
-    private val KA_FADES: Array<ResourceLocation> = Array(21) { i ->
-        ResourceLocation.fromNamespaceAndPath(
-            TaikoCraft.MOD_ID,
-            "textures/taiko/opentaiko/drumfade/ka_$i.png",
-        )
-    }
-    private val DON_FADES: Array<ResourceLocation> = Array(21) { i ->
-        ResourceLocation.fromNamespaceAndPath(
-            TaikoCraft.MOD_ID,
-            "textures/taiko/opentaiko/drumfade/don_$i.png",
-        )
-    }
+    // ## 为什么用精灵表而不是 21 个独立文件
+    // 实测日志证明 bright 值和档位都在正确切换（don_20 → don_16 → ... → don_0），
+    // 但画面不变 —— MC 1.21.1 的 GuiGraphics.blit 会在同一个
+    // MultiBufferSource 里批量累积顶点，贴图绑定不是在每次 blit 时立即生效，
+    // 结果同一帧内的多次 blit 全都用了同一张贴图。
+    //
+    // 用一张精灵表 + u 偏移取帧，**只有一次贴图绑定**，从根上避免这个问题。
+    //
+    // ## 布局
+    // ka_fade_strip.png / don_fade_strip.png：3780×200 = 21 档 × 180px，每档全不透明到全透明
+    val kaFadeStrip = tex("opentaiko/ka_fade_strip.png")
+    val donFadeStrip = tex("opentaiko/don_fade_strip.png")
 
-    /** 按 0..1 的亮度取对应档位的贴图 */
-    fun drumKaFade(level: Float): ResourceLocation =
-        KA_FADES[(level.coerceIn(0f, 1f) * 20f).roundToInt()]
+    /** 精灵表里每一档的宽度（原图像素） */
+    const val FADE_CELL_W = 180
+    const val FADE_CELL_H = 200
+    const val FADE_STEPS = 21
 
-    fun drumDonFade(level: Float): ResourceLocation =
-        DON_FADES[(level.coerceIn(0f, 1f) * 20f).roundToInt()]
+    /** 把 0..1 的亮度转成档位索引 0..20 */
+    fun fadeStep(level: Float): Int =
+        (level.coerceIn(0f, 1f) * (FADE_STEPS - 1)).roundToInt()
 
     // ---- 血条 ----
     val gaugeBase = tex("opentaiko/gauge_base.png")
@@ -249,7 +246,7 @@ object TexDraw {
      * 着色器直接采样贴图颜色 → **完全不读 `RenderSystem` 的 shader color**。
      *
      * 需要半透明时，**预先把透明度烘进 PNG 的 alpha 通道**
-     * （见 `drumKaFade` / `drumDonFade` / `hitCircleDim`）。
+     * （见 `kaFadeStrip` / `donFadeStrip` / `hitCircleDim`）。
      *
      * 这个坑导致鼓高亮「不渐隐、500ms 后突然消失」反复修不好。
      */
