@@ -52,6 +52,12 @@ class ResultScreen(
     private val difficultyName: String,
     private val course: Int,
     private val level: Int,
+    /**
+     * 上一级界面。**当前不使用** —— 结算是「打完一首」的终点，
+     * 下一步几乎总是选下一首，所以固定返回选曲界面。
+     * 保留字段是为了以后加「重打本曲」时知道该回哪。
+     */
+    @Suppress("unused")
     private val previous: Screen? = null,
 ) : TaikoScreenBase(Component.literal("结算")) {
 
