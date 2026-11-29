@@ -5,6 +5,7 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import top.drawtwice.taikocraft.TaikoCraft
 import top.drawtwice.taikocraft.chart.SongLibrary
+import kotlin.io.path.name
 
 /**
  * 选曲界面 —— 按 OpenTaiko `song_select_core` 的真实布局与贴图复刻。
