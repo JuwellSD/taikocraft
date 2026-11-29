@@ -587,7 +587,6 @@ class TaikoScreen(
             gx, gy, fillDstW, gh,
             0, 0, fillSrcW, 76, 1050, 112,
         )
-
         // 通关线标记（norma，一条细竖线）
         val normaX = gx + (gw * (session.judge.norma / 100.0)).toInt()
         g.fill(normaX - 1, gy, normaX + 1, gy + gh, 0xCCFFFFFF.toInt())

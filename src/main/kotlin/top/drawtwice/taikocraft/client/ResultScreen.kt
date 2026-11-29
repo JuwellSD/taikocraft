@@ -250,16 +250,15 @@ class ResultScreen(
     // ================= 魂条 =================
 
     private fun drawGauge(g: GuiGraphics, s: Float) {
-        // OpenTaiko 1P：Gauge.png 750×80 画在 Panel.png 指定位置
-        // layout.json 的 gauge_frame x=10061 表示 2P 才用，1P 直接用 Panel.png 自带框
-        // 我们把魂条画在 (152, 300)，宽度 750，与 layout.json 的 gauge.x/y 一致
+        // layout.json 1P：gauge.x = [152, 1022]，gauge.y = [300, 300]
+        // gauge.rect = [0, 0, 750, 55] —— 可见高度 **55**（贴图 750×80，下面 25px 不用）
         val gx = (152 * s).toInt()
         val gy = (300 * s).toInt()
         val gw = (750 * s).toInt()
-        val gh = (80 * s).toInt()
+        val gh = (55 * s).toInt()
 
-        // 底
-        TexDraw.full(g, ResultTextures.gaugeBase, gx, gy, gw, gh, 750, 80)
+        // 底（只取源矩形 0,0,750,55）
+        TexDraw.sub(g, ResultTextures.gaugeBase, gx, gy, gw, gh, 0, 0, 750, 55, 750, 80)
 
         // 填充：按段数增长
         val segs = if (clock < GAUGE_START) 0 else
@@ -269,7 +268,7 @@ class ResultScreen(
             val fw = (750 * pct).toInt()
             val dw = (gw * pct).toInt()
             if (fw > 0 && dw > 0) {
-                TexDraw.sub(g, ResultTextures.gauge, gx, gy, dw, gh, 0, 0, fw, 80, 750, 80)
+                TexDraw.sub(g, ResultTextures.gauge, gx, gy, dw, gh, 0, 0, fw, 55, 750, 80)
             }
         }
 
@@ -301,13 +300,11 @@ class ResultScreen(
             val t0 = times.numbers + NUMBERS_ROW * i
             if (clock < t0) break
             val pop = popAt(t0)
-            val y = (ys[i] * s).toInt()
-            // 右对齐：最后一位的左边缘在 x = 750 往左
-            drawDigits(g, 750.0, y.toDouble() / s, value, NUM_INTERVAL.toDouble(), 1.0 / 11.0, pop, s)
+            drawDigits(g, 750.0, ys[i].toDouble(), value, NUM_INTERVAL.toDouble(), pop, s)
         }
     }
 
-    /** 分数（逐位滚动，从右侧滑入） */
+    /** 分数（逐位滚动） */
     private fun drawScore(g: GuiGraphics, s: Float) {
         val t = clock - times.score
         val pop = when {
@@ -316,54 +313,66 @@ class ResultScreen(
             else -> 1.0
         }
         val scoreText = judge.currentScore.toString()
-        // Score_Number.png 700×84 = 10 列，从最低位往左画
-        val y = 390.0
-        var x = 465.0
-        val col = 700 / 10
-        for (i in scoreText.indices.reversed()) {
-            val ch = scoreText[i]
+        // Score_Number.png 700×84 = 10 列 × 1 行
+        val cellW = 70
+        val cellH = 84
+        // OpenTaiko drawScore：中心 = (x - 48*(j-1), y + h*scale/2)
+        val cy = 390.0 + cellH * pop / 2.0
+        for ((j, ch) in scoreText.reversed().withIndex()) {
             val idx = ch - '0'
+            val cx = 465.0 - SCORE_INTERVAL * pop * j
             if (idx !in 0..9) continue
+            val dw = (cellW * s * pop).toInt()
+            val dh = (cellH * s * pop).toInt()
+            if (dw <= 0 || dh <= 0) continue
             TexDraw.sub(
                 g, ResultTextures.scoreNumber,
-                (x * s).toInt() - (col * s * pop / 2).toInt(),
-                (y * s).toInt() - (84 * s * pop / 2).toInt(),
-                (col * s * pop).toInt(), (84 * s * pop).toInt(),
-                idx * col, 0, col, 84, 700, 84,
+                (cx * s).toInt() - dw / 2, (cy * s).toInt() - dh / 2, dw, dh,
+                idx * cellW, 0, cellW, cellH, 700, 84,
             )
-            x -= SCORE_INTERVAL * pop
         }
     }
 
     /**
-     * 数字逐位绘制（右对齐）。
+     * 数字逐位绘制（**中心定位**，严格照 OpenTaiko `drawNumber`）。
      *
-     * @param rightX  右边缘（设计坐标 1920 基准）
-     * @param y       中心 Y（设计坐标）
-     * @param value   数值
-     * @param interval 位间隔（设计坐标）
-     * @param cellRatio 单元格宽 / 贴图总宽
-     * @param pop     弹出缩放
+     * ```lua
+     * local w, h = t.Width/11, t.Height/2      -- 42, 50
+     * for j, d in ipairs(digits(value)) do
+     *     local dx = x - iv[1]*scale*(j-1) + w*2
+     *     t:DrawRectAtAnchor(dx + w*scale/2, y + h*scale/2, ..., "center")
+     * end
+     * ```
+     *
+     * 注意：位间隔（30）**小于**字宽（42），所以数字是紧贴重叠排版的，
+     * 不能按「左边缘递减 30」画，否则会越画越偏。
+     *
+     * @param x  layout.json 的 numbers.x（750）
+     * @param y  layout.json 的 numbers.y（378 等）
+     * @param interval 位间隔（30）
+     * @param pop 弹出缩放
      */
     private fun drawDigits(
-        g: GuiGraphics, rightX: Double, y: Double,
-        value: Int, interval: Double, cellRatio: Double, pop: Double, s: Float,
+        g: GuiGraphics, x: Double, y: Double,
+        value: Int, interval: Double, pop: Double, s: Float,
     ) {
+        val cellW = 42
+        val cellH = 50
         val text = value.toString()
-        val cellW = (462 * cellRatio).toInt()   // 42
-        val cellH = 50                          // Number.png 高 100，两行取上排
-        var x = rightX
-        for (ch in text.reversed()) {
+        for ((j, ch) in text.reversed().withIndex()) {
             val idx = ch - '0'
             if (idx !in 0..9) continue
+            // OpenTaiko：最低位中心 = x + 2*w，之后每位左移 interval
+            val cx = x + cellW * 2 - interval * (j)
+            val cy = y + cellH / 2.0
+            val dw = (cellW * s * pop).toInt()
+            val dh = (cellH * s * pop).toInt()
+            if (dw <= 0 || dh <= 0) continue
             TexDraw.sub(
                 g, ResultTextures.number,
-                (x * s).toInt() - (cellW * s * pop).toInt(),
-                (y * s).toInt() - (cellH * s * pop / 2).toInt(),
-                (cellW * s * pop).toInt(), (cellH * s * pop).toInt(),
+                (cx * s).toInt() - dw / 2, (cy * s).toInt() - dh / 2, dw, dh,
                 idx * cellW, 0, cellW, cellH, 462, 100,
             )
-            x -= interval * pop
         }
     }
 
