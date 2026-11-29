@@ -129,9 +129,21 @@ class OpenAlPlayback private constructor(
     }
 
     /** 每帧调用：回收并补充缓冲；返回 true 表示播放结束 */
+    /** 是否已经播放完毕（音频数据耗尽且队列清空） */
+    private var finished = false
+
+    /** 播放是否已结束 */
+    val isFinished: Boolean get() = finished
+
     fun tick(): Boolean {
-        if (silent) return positionMs() >= durationMs
-        if (destroyed || source == 0) return true
+        if (silent) {
+            if (positionMs() >= durationMs) finished = true
+            return finished
+        }
+        if (destroyed || source == 0) {
+            finished = true
+            return true
+        }
 
         val processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED)
         repeat(processed) {
@@ -139,10 +151,16 @@ class OpenAlPlayback private constructor(
             if (queuedSizes.isNotEmpty()) queuedSizes.removeFirst()
             uploadChunk(freed)
         }
+
+        // ★ 数据耗尽：pcm 没有剩余 且 队列已空 → 播放完毕
+        val queued = AL10.alGetSourcei(source, AL10.AL_BUFFERS_QUEUED)
+        if (!pcm.hasRemaining() && queued == 0) {
+            finished = true
+            return true
+        }
+
         val state = AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE)
         if (state != AL10.AL_PLAYING && !paused) {
-            val nothingQueued = AL10.alGetSourcei(source, AL10.AL_BUFFERS_QUEUED) == 0
-            if (nothingQueued && !pcm.hasRemaining()) return true
             AL10.alSourcePlay(source)
         }
         return false

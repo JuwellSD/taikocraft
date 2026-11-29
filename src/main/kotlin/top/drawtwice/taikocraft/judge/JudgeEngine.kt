@@ -6,6 +6,7 @@ import top.drawtwice.taikocraft.chart.Note
 import top.drawtwice.taikocraft.chart.NoteColor
 import top.drawtwice.taikocraft.chart.RollSegment
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /**
  * 判定引擎（纯逻辑）。
@@ -24,6 +25,49 @@ class JudgeEngine(
     private val judged = BooleanArray(notes.size)
     private var advanceCursor = 0
     private val balloonHits = IntArray(balloons.size)
+
+    // ================= 官方 100 万分制（OpenTaiko TYPE-B / 太鼓达人标准）=================
+    //
+    // 来源：OpenTaiko `CStagePlayScreenCommon.GetAddScoreGen4ShinUchi`：
+    // ```
+    // base = ceil((1000000 - 气球数×100 - 连打毫秒×16.6/1000×100) / 总音符数 / 10) × 10
+    // ```
+    // 然后每命中一个音符得 base 分：
+    //   良 = base，可 = base/2，不可 = base/4
+    // 气球每次 100 分，连打按 16.6 次/秒 × 100 分。
+    // 总分上限 1000000。
+
+    /** 连打每秒得分次数（官方 16.6） */
+    private val rollPerSec = 16.6
+
+    /** 连打总时长（毫秒） */
+    private val totalRollMs: Double =
+        rolls.sumOf { it.durationMs }
+
+    /** 气球总需求点击数 */
+    private val totalBalloonHits: Int =
+        balloons.sumOf { it.requiredHits }
+
+    /**
+     * 每个音符的基础分（官方算法）。
+     *
+     * `base = ceil((1000000 - 气球分 - 连打分) / 音符数 / 10) * 10`
+     */
+    val baseScorePerNote: Int = run {
+        if (notes.isEmpty()) return@run 0
+        val balloonScore = totalBalloonHits * 100.0
+        val rollScore = rollPerSec * totalRollMs / 1000.0 * 100.0
+        val remain = (1000000.0 - balloonScore - rollScore).coerceAtLeast(0.0)
+        (ceil(remain / notes.size / 10.0) * 10).toInt()
+    }
+
+    /** 理论满分（官方 `GetCeilingGen4ShinUchiScore`，至少 1000000） */
+    val maxScore: Int = maxOf(
+        1000000,
+        baseScorePerNote * notes.size +
+            totalBalloonHits * 100 +
+            (ceil(rollPerSec * totalRollMs / 1000.0 / 10.0) * 100 * 10).toInt(),
+    )
 
     /**
      * 气球状态（坠尔要求的行为）：
@@ -52,6 +96,20 @@ class JudgeEngine(
     private var maxCombo = 0
     private var score = 0L
 
+    // ================= 结算统计（官方评价用）=================
+    /** 「良」的数量 */
+    var perfectCount = 0
+        private set
+    /** 「可」的数量 */
+    var goodCount = 0
+        private set
+    /** 「不可」的数量 */
+    var poorCount = 0
+        private set
+    /** 完全没打到的数量 */
+    var missCount = 0
+        private set
+
     val currentCombo: Int get() = combo
     val maxComboSeen: Int get() = maxCombo
     val currentScore: Long get() = score
@@ -65,9 +123,9 @@ class JudgeEngine(
 
         tryCompleteBig(event)?.let { return it }
 
-        // 连打：加分但**不加连击**（太鼓原版：连打不计入 combo）
+        // 连打：每下 100 分（官方按 ~16.6 次/秒累计，手感上等价），**不加连击**
         rolls.firstOrNull { event.timeMs in it.startMs..it.endMs }?.let { roll ->
-            score += if (roll.big) 200 else 100
+            score += 100
             return JudgeResult(
                 Judgment.PERFECT, null, event.color, roll.big, fromRollOrBalloon = true,
                 side = event.side, player = roll.player,
@@ -196,6 +254,7 @@ class JudgeEngine(
             judged[i] = true
             pendingBig.remove(i)
             combo = 0
+            missCount++
         }
 
         // 气球状态迁移
@@ -218,20 +277,35 @@ class JudgeEngine(
     }
 
     private fun register(r: JudgeResult, note: Note) {
+        // 官方 100 万分制：良 = base，可 = base/2，不可 = 0
         when (r.judgment) {
             Judgment.PERFECT -> {
                 combo++
-                score += if (note.big && r.bigCompleted) 600 else 300
+                perfectCount++
+                score += if (note.big && r.bigCompleted) baseScorePerNote * 2 else baseScorePerNote
             }
-            Judgment.GOOD -> { combo++; score += if (note.big) 200 else 100 }
-            // 不可（含打错颜色）→ **断连击**，与 OpenTaiko 一致
-            Judgment.POOR -> { combo = 0; score += if (note.big) 100 else 50 }
-            Judgment.MISS -> combo = 0
+            Judgment.GOOD -> {
+                combo++
+                goodCount++
+                score += (baseScorePerNote / 2) * if (note.big) 2 else 1
+            }
+            // 不可 → **断连击**、得 0 分（官方）
+            Judgment.POOR -> {
+                combo = 0
+                poorCount++
+            }
+            Judgment.MISS -> {
+                combo = 0
+                missCount++
+            }
         }
         maxCombo = maxOf(maxCombo, combo)
     }
 
     fun notesSnapshot(): List<Note> = notes
     fun isJudged(i: Int): Boolean = i in judged.indices && judged[i]
+
+    /** 是否所有音符都已结算（advanceCursor 走到底） */
+    fun allSettled(): Boolean = advanceCursor >= notes.size
     fun balloonHitsOf(b: BalloonSegment): Int = balloons.indexOf(b).let { if (it >= 0) balloonHits[it] else 0 }
 }

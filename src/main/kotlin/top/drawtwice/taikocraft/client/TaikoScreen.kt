@@ -114,6 +114,21 @@ class TaikoScreen(
         drawJudgeText(g, judgeNow)
         drawComboAndScore(g)
         drawDebug(g, now)
+        drawPauseOverlay(g)
+
+        // 结算检查（DONE 时跳转，每帧检查但只触发一次）
+        checkFinish()
+    }
+
+    /** 暂停遮罩 */
+    private fun drawPauseOverlay(g: GuiGraphics) {
+        if (!session.isPaused) return
+        g.fill(0, 0, width, height, 0xB0000000.toInt())
+        g.drawCenteredString(font, "已暂停", width / 2, height / 2 - 30, 0xFFFFFFFF.toInt())
+        g.drawCenteredString(
+            font, "ESC 继续    Enter 结束演奏",
+            width / 2, height / 2 + 10, 0xFFAAAAAA.toInt(),
+        )
     }
 
     // ================= 轨道 =================
@@ -493,7 +508,7 @@ class TaikoScreen(
 
     private companion object {
         /** 平面太鼓渐隐时长（毫秒）—— 坠尔要求 0.5 秒内完全消失 */
-        const val PAD_FADE_MS = 500.0
+        const val PAD_FADE_MS = 300.0
     }
 
     // ================= 判定文字 / 调试 =================
@@ -575,4 +590,30 @@ class TaikoScreen(
         session.stop()
         minecraft?.setScreen(previous ?: SongSelectScreen(null))
     }
+
+    override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
+        // ESC：暂停 / 继续（不退出）
+        if (keyCode == 256) {
+            if (session.isPaused) session.resume() else session.pause()
+            return true
+        }
+        // 暂停时按 Enter 结束本次演奏回选曲
+        if (session.isPaused && (keyCode == 257 || keyCode == 335)) {
+            session.stop()
+            minecraft?.setScreen(previous ?: SongSelectScreen(null))
+            return true
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers)
+    }
+
+    /** 结算跳转（每帧检查一次，只在 DONE 时触发一次） */
+    private fun checkFinish() {
+        if (session.isDone && !resultShown) {
+            resultShown = true
+            val prev = previous
+            minecraft?.setScreen(ResultScreen(session.judge, session.autoPlay, prev))
+        }
+    }
+
+    private var resultShown = false
 }

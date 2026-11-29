@@ -79,6 +79,45 @@ class PlaySession(
     private var anchorNano = 0L
     private var anchorJudge = 0.0
 
+    /**
+     * 游玩阶段。
+     *
+     * - [Phase.PLAYING]  正常游玩
+     * - [Phase.PAUSED]   玩家按 ESC 暂停（时钟与音频都停）
+     * - [Phase.FINISHING] 最后一个音符打完，等待结算
+     * - [Phase.DONE]     可以进结算画面
+     */
+    enum class Phase { PLAYING, PAUSED, FINISHING, DONE }
+
+    var phase: Phase = Phase.PLAYING
+        private set
+
+    /** 最后一个音符打完的时刻（谱面时间） */
+    private var allNotesDoneAtMs = -1.0
+
+    /** 音符是否已全部结算完（judge 的 advanceCursor 走到底） */
+    val allNotesJudged: Boolean get() = judge.allSettled()
+
+    /** 音频是否放完 */
+    val audioFinished: Boolean get() = playback?.isFinished ?: true
+
+    fun pause() {
+        if (phase != Phase.PLAYING) return
+        phase = Phase.PAUSED
+        clock.pause()
+        playback?.pause()
+    }
+
+    fun resume() {
+        if (phase != Phase.PAUSED) return
+        phase = Phase.PLAYING
+        clock.resume()
+        playback?.play()
+    }
+
+    val isPaused: Boolean get() = phase == Phase.PAUSED
+    val isDone: Boolean get() = phase == Phase.DONE
+
     var volume: Float = 1.0f
     var autoPlay: Boolean = false
     private var autoCursor = 0
@@ -123,6 +162,9 @@ class PlaySession(
     }
 
     fun tick() {
+        // 暂停时不推进任何东西（时钟与音频都已停）
+        if (phase == Phase.PAUSED || phase == Phase.DONE) return
+
         val player = playback
         if (player != null) {
             player.setVolume(volume)
@@ -166,10 +208,22 @@ class PlaySession(
         val cutoff = clock.chartTimeJudgeMs - 1000.0
         _hitFx.removeAll { it.startMs < cutoff }
 
-        // 平面太鼓渐隐：清理时间必须 ≥ TaikoScreen.PAD_FADE_MS（550ms），
-        // 否则记录提前消失会让渐隐在 73% 处突然中断，看起来像「瞬间消失」。
+        // 平面太鼓渐隐：清理窗口必须 ≥ TaikoScreen.PAD_FADE_MS，
+        // 否则记录提前消失会让渐隐中途突然中断，看起来像「瞬间消失」。
         val nowNano = System.nanoTime()
         _padPresses.removeAll { nowNano - it.atNanos > 700_000_000L }
+
+        // ================= 结算时机 =================
+        // 规则（坠尔要求）：
+        //   所有音符打完 → 等 4 秒
+        //   但若 4 秒内音乐还没放完 → 改为等音乐放完
+        if (phase == Phase.PLAYING && allNotesJudged) {
+            if (allNotesDoneAtMs < 0) allNotesDoneAtMs = clock.chartTimeJudgeMs
+            val waited = clock.chartTimeJudgeMs - allNotesDoneAtMs
+            if (waited >= 4000.0 || audioFinished) {
+                phase = Phase.DONE
+            }
+        }
     }
 
     private fun recordResult(r: JudgeResult, atMs: Double) {
