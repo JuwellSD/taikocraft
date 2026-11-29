@@ -467,35 +467,25 @@ class ResultScreen(
     // ================= 输入 =================
 
     override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
-        // 第一次：跳过动画
-        if (!skipped && clock < times.clear) {
-            clock = times.clear
-            skipped = true
-            return true
-        }
-        // 第二次（或动画已放完）：返回选曲
-        when (keyCode) {
-            257, 335, 256 -> {
-                minecraft?.setScreen(previous ?: SongSelectScreen(null))
-                return true
-            }
-        }
-        // 其它键也当跳过
+        // 第一次按键：跳过动画
         if (!skipped) {
             clock = times.clear
             skipped = true
             return true
         }
-        return super.keyPressed(keyCode, scanCode, modifiers)
+        // 第二次起：任意键返回选曲（坠尔手感：不需要对准特定键）
+        minecraft?.setScreen(previous ?: SongSelectScreen(null))
+        return true
     }
 
     override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
-        if (!skipped && clock < times.clear) {
+        if (!skipped) {
             clock = times.clear
             skipped = true
             return true
         }
-        return super.mouseClicked(mouseX, mouseY, button)
+        minecraft?.setScreen(previous ?: SongSelectScreen(null))
+        return true
     }
 
     override fun isPauseScreen(): Boolean = false
