@@ -476,53 +476,18 @@ class TaikoScreen(
         }
 
         // 鼓边（Ka）：区域 0 左、1 右
-        // 用精灵表 + u 偏移取帧，整帧只绑定一次贴图
-        val kaTex = TaikoGameTextures.kaFadeStrip
+        // 用 g.fill 按轮廓段绘制 —— GUI 的 blit 不认贴图 alpha，
+        // 但 fill 的顶点色 alpha 完全生效（已由字节码验证）。
         for (i in 0..1) {
             val level = bright[i]
             if (level <= 0f) continue
-            val step = TaikoGameTextures.fadeStep(level)
-            val uBase = step * TaikoGameTextures.FADE_CELL_W
-            val halfX = sx(91)
-            if (i == 0) {
-                TexDraw.sub(
-                    g, kaTex, ox, oy, halfX, h,
-                    uBase, 0, 91, 200,
-                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
-                    TaikoGameTextures.FADE_CELL_H,
-                )
-            } else {
-                TexDraw.sub(
-                    g, kaTex, ox + halfX, oy, w - halfX, h,
-                    uBase + 91, 0, 89, 200,
-                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
-                    TaikoGameTextures.FADE_CELL_H,
-                )
-            }
+            DrumHighlight.drawKa(g, ox, oy, w, h, level, leftHalf = i == 0)
         }
         // 鼓面（Don）：区域 2 左、3 右
-        val donTex = TaikoGameTextures.donFadeStrip
         for (i in 0..1) {
             val level = bright[2 + i]
             if (level <= 0f) continue
-            val step = TaikoGameTextures.fadeStep(level)
-            val uBase = step * TaikoGameTextures.FADE_CELL_W
-            val halfX = sx(91)
-            if (i == 0) {
-                TexDraw.sub(
-                    g, donTex, ox, oy, halfX, h,
-                    uBase, 0, 91, 200,
-                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
-                    TaikoGameTextures.FADE_CELL_H,
-                )
-            } else {
-                TexDraw.sub(
-                    g, donTex, ox + halfX, oy, w - halfX, h,
-                    uBase + 91, 0, 89, 200,
-                    TaikoGameTextures.FADE_CELL_W * TaikoGameTextures.FADE_STEPS,
-                    TaikoGameTextures.FADE_CELL_H,
-                )
-            }
+            DrumHighlight.drawDon(g, ox, oy, w, h, level, leftHalf = i == 0)
         }
     }
 
