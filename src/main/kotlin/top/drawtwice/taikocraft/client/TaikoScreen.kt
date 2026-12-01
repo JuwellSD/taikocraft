@@ -280,26 +280,36 @@ class TaikoScreen(
      * 连打计数 —— 画在连打头部**正上方**。
      *
      * 贴图：`number_roll.png`（950×113 = 10 列 × 1 行，0-9）。
-     * OpenTaiko 的 `tTextDisplay` 以中心为基准向两边展开：
-     * ```
-     * offset = j - (nums.Length / 2.0f)
-     * x = centerX - interval * offset
-     * ```
-     * 位间隔取 `Game_Balloon_Number_Interval[0] = 83`（1920 基准设计像素）。
+     *
+     * ## 位序（照 OpenTaiko `CConversion.SeparateDigits`）
+     * 官方返回的是**个位在前**的数组（`digits[0] = num % 10`），
+     * 所以 `offset = j - len/2` 时 j=0（个位）拿到最左的偏移。
+     * 等一下 —— 那岂不是个位在最左？不对：
+     *
+     * `offset = j - len/2`，j 越大 offset 越大，
+     * `x = centerX - interval * offset` → j 越大 x 越小（越靠左）。
+     * 而 j 越大是**更高位**。所以高位在左、个位在右 —— 正常读数顺序。
+     *
+     * 我之前的实现用 `digits.withIndex()` 遍历**字符串**（高位在前），
+     * 导致 j=0 是高位却拿到最左偏移，正好反了。
      */
     private fun drawRollCount(g: GuiGraphics, count: Int, noteY: Int) {
-        val digits = count.toString()
         val cellW = 95          // 950 / 10
         val cellH = 113
+
+        // 拆位：个位在前（照 CConversion.SeparateDigits）
+        val digits = mutableListOf<Int>()
+        var v = count
+        if (v == 0) digits += 0
+        while (v > 0) { digits += v % 10; v /= 10 }
 
         val scale = noteSize / 195f          // 设计像素 → 屏幕像素
         val cx = noteOriginX + noteSize / 2  // 连打头中心
         val cy = noteY - (noteSize * 0.45f).toInt()   // 头部上方
         val interval = 83 * scale
 
-        val n = digits.length
-        for ((j, ch) in digits.withIndex()) {
-            val idx = ch - '0'
+        val n = digits.size
+        for ((j, idx) in digits.withIndex()) {
             if (idx !in 0..9) continue
             val offset = j - (n / 2.0f)
             val x = cx - (interval * offset).toInt()
@@ -323,27 +333,26 @@ class TaikoScreen(
      * - 第 2-3 格：久寿玉
      * - 第 4-6 格：导火索
      *
-     * 所以气球要画**两格宽**，右边那段拖尾才是「物件右边连着的气球」。
-     *
-     * ## 行为（坠尔要求 + 太鼓原版）
-     * 1. 飞过来 → 到判定点**停住**
-     * 2. 玩家点击 → 计数增加、气球逐渐鼓胀
-     * 3. 点够 → **爆开**
-     * 4. 时间到没点够 → **飞走**（一下没点也一样）
+     * ## 行为（坠尔要求）
+     * 1. IDLE：贴着轨道从右往左飞，用 2 格宽的普通气球图
+     * 2. HELD（到判定点停住）：改用 `Breaking.png` 的 6 帧膨胀图，
+     *    **按已击打次数比例选帧** —— 打得越多气球越大
+     * 3. POPPING / FLED：**直接消失**（点够就没了，不残留爆开动画）
      */
     private fun drawBalloons(g: GuiGraphics, now: Double) {
         val skin = NoteStyleManager.skin()
         for ((i, b) in session.chart.balloons.withIndex()) {
             if (b.player == 2 && !show2P) continue
             val state = session.judge.balloonStateOf(i)
-            if (state == JudgeEngine.BalloonState.FLED) continue
+            // 点够 / 时间到 → 直接消失
+            if (state == JudgeEngine.BalloonState.POPPING ||
+                state == JudgeEngine.BalloonState.FLED
+            ) continue
 
             val y = if (b.player == 1) noteOriginY1P else noteOriginY2P
             val bpm = bpmAt(b.startMs)
 
-            // 位置：
-            // - IDLE：跟着时间飞过来
-            // - HELD / POPPING：**停在判定点不动**
+            // IDLE 跟着时间飞；HELD 停在判定点
             val x = if (state == JudgeEngine.BalloonState.IDLE) {
                 noteOriginX + (((b.startMs - now) * bpm / 240000.0) * interval).toInt()
             } else {
@@ -351,50 +360,84 @@ class TaikoScreen(
             }
             if (x < noteOriginX - noteSize * 2 || x > width) continue
 
-            // 气球占 2 格宽（拖动区 + 拖尾）
-            val balloonW = noteSize * 2
-
-            when (state) {
-                JudgeEngine.BalloonState.POPPING -> {
-                    // 爆开：跟 OpenTaiko 一样用 `Breaking.png` 的 6 帧膨胀图。
-                    //
-                    // 原版 `CActImplBalloon.OnProgressDraw`：
-                    //   `sheet.t2DDraw(bx, y, new Rectangle(0, j * h, w, h))`
-                    // 帧是 **420×420 正方形**，在 1920 基准下按 1:1 像素绘制（不缩放）。
-                    // 我们的 noteSize 是 195 的设计像素再乘窗口缩放，
-                    // 所以等比例换算：420 × (noteSize / 195)。
-                    val age = now - session.judge.balloonPopAtOf(i)
-                    val frame = ((age / 420.0) * NoteStyleManager.BALLOON_BREAKING_FRAMES)
-                        .toInt().coerceIn(0, NoteStyleManager.BALLOON_BREAKING_FRAMES - 1)
-                    val cell = NoteStyleManager.BALLOON_BREAKING_CELL
-                    val side = (cell * noteSize / 195f).toInt()
-                    if (side <= 0) continue
-                    // 原版按左上角贴，气球在帧内从左下往上长大
-                    TexDraw.sub(
-                        g, skin.balloonBreaking,
-                        x, y, side, side,
-                        0, frame * cell, cell, cell,
-                        cell, cell * NoteStyleManager.BALLOON_BREAKING_FRAMES,
-                    )
-                }
-                else -> {
-                    // 正常 / 停住待打：绘制 2 格宽的气球
-                    TexDraw.sub(
-                        g, skin.balloon, x, y, balloonW, noteSize,
-                        0, 0, skin.noteCell * 2, skin.noteCell,
-                        skin.balloonCols * skin.noteCell, skin.noteCell,
-                    )
-                    // 剩余击打数（只在停住时显示）
-                    if (state == JudgeEngine.BalloonState.HELD) {
-                        val remain = (b.requiredHits - session.judge.balloonHitsOf(b)).coerceAtLeast(0)
-                        g.drawCenteredString(
-                            font, remain.toString(),
-                            x + noteSize, y + noteSize / 2 - 4, 0xFFFFFFFF.toInt(),
-                        )
-                    }
-                }
+            if (state == JudgeEngine.BalloonState.HELD) {
+                drawBalloonInflating(g, skin, i, b, x, y)
+            } else {
+                // IDLE：2 格宽的普通气球（拖尾在右边）
+                val balloonW = noteSize * 2
+                TexDraw.sub(
+                    g, skin.balloon, x, y, balloonW, noteSize,
+                    0, 0, skin.noteCell * 2, skin.noteCell,
+                    skin.balloonCols * skin.noteCell, skin.noteCell,
+                )
             }
         }
+    }
+
+    /**
+     * 停住的气球：用 `Breaking.png` 的 6 帧按击打进度膨胀。
+     *
+     * ## 帧选取
+     * ```
+     * frame = round(hits / required * (6-1))     // 0 = 刚停下，5 = 快爆
+     * ```
+     * 打得越多帧越大，点够（hits == required）时气球直接消失。
+     *
+     * ## 原地膨胀（关键）
+     * `Breaking.png` 里气球是**向右长大**的，每帧 bbox 中心都不一样：
+     * ```
+     * 帧  0    1    2    3    4    5
+     * cx 134  149  149  161  168  180
+     * cy 216  210  210  209  211  209
+     * ```
+     * 直接用固定左上角绘制会让气球一边变大一边往右下跑。
+     * 所以按帧查表补偿：把气球中心钉在判定点上。
+     */
+    private fun drawBalloonInflating(
+        g: GuiGraphics,
+        skin: NoteSkinSet,
+        index: Int,
+        b: top.drawtwice.taikocraft.chart.BalloonSegment,
+        x: Int,
+        y: Int,
+    ) {
+        val hits = session.judge.balloonHitsOf(b).coerceIn(0, b.requiredHits)
+        val required = b.requiredHits.coerceAtLeast(1)
+        val frames = NoteStyleManager.BALLOON_BREAKING_FRAMES
+        val frame = ((hits.toFloat() / required) * (frames - 1) + 0.5f)
+            .toInt().coerceIn(0, frames - 1)
+
+        val cell = NoteStyleManager.BALLOON_BREAKING_CELL          // 420
+        val side = (cell * noteSize / 195f).toInt()                // 按音符尺寸等比缩放
+        if (side <= 0) return
+
+        // 判定点（气球停住的地方）。普通气球是 2 格宽，中心在 +1 格。
+        val anchorX = x + noteSize
+        val anchorY = y + noteSize / 2
+
+        // 逐帧 bbox 中心（从两套贴图实测取平均，单位 = 420 帧内像素）
+        val cx = FRAME_CX[frame] * side / cell
+        val cy = FRAME_CY[frame] * side / cell
+        val fx = anchorX - cx.toInt()
+        val fy = anchorY - cy.toInt()
+
+        TexDraw.sub(
+            g, skin.balloonBreaking,
+            fx, fy, side, side,
+            0, frame * cell, cell, cell,
+            cell, cell * frames,
+        )
+
+        // 剩余击打数（叠在气球中心）
+        val remain = (b.requiredHits - hits).coerceAtLeast(0)
+        if (remain > 0) {
+            g.drawCenteredString(
+                font, remain.toString(),
+                anchorX, anchorY - 4,
+                0xFFFFFFFF.toInt(),
+            )
+        }
+        @Suppress("UNUSED_VARIABLE") val unused = index
     }
 
     /**
@@ -576,6 +619,18 @@ class TaikoScreen(
     private companion object {
         /** 平面太鼓渐隐时长（毫秒）—— 坠尔要求 0.5 秒内完全消失 */
         const val PAD_FADE_MS = 300.0
+
+        /**
+         * `Breaking.png` 6 帧里气球 bbox 的中心 X（单位：420 帧内像素）。
+         *
+         * 气球是**向右长大**的，中心从 134 漂到 180 ——
+         * 不做补偿的话，气球会边变大边往右下跑（坠尔截图里的偏移）。
+         * 数值由 alpha 通道实测（两套贴图取平均）。
+         */
+        val FRAME_CX = intArrayOf(135, 150, 150, 163, 170, 181)
+
+        /** 同上，中心 Y —— 基本稳定在 210 附近 */
+        val FRAME_CY = intArrayOf(216, 211, 211, 210, 211, 209)
     }
 
     // ================= 判定文字 / 调试 =================

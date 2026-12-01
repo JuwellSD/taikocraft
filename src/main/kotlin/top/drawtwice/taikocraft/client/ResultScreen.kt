@@ -522,38 +522,47 @@ class ResultScreen(
  * 全部来自 OpenTaiko `Modules/ROActivities/results_regular/Textures/`。
  */
 object ResultTextures {
+    /**
+     * ⚠️ **路径必须全小写** —— `ResourceLocation` 只允许 `[a-z0-9/._-]`。
+     *
+     * OpenTaiko 的资源是 `Sky_1P.png` / `ScoreRankEffect.png` 这种大驼峰，
+     * 直接拿来当 ResourceLocation 会抛
+     * `ResourceLocationException: Non [a-z0-9/._-] character in path`
+     * → `ExceptionInInitializerError` → 结算界面一进去就崩溃。
+     * 所以 `textures/result/` 下的目录和文件全部改成了小写。
+     */
     private fun tex(path: String) =
         ResourceLocation.fromNamespaceAndPath(TaikoCraft.MOD_ID, "textures/result/$path")
 
     // ---- 背景 ----
-    val sky = tex("Background/Sky_1P.png")                       // 1920×1080
-    val clouds = tex("Background/Clouds_1P.png")                 // 3743×1080
-    val cloudsSmall = tex("Background/Clouds_Small_1P.png")      // 3743×1080
+    val sky = tex("background/sky_1p.png")                       // 1920×1080
+    val clouds = tex("background/clouds_1p.png")                 // 3743×1080
+    val cloudsSmall = tex("background/clouds_small_1p.png")      // 3743×1080
 
     // ---- 面板 ----
-    val panel = tex("Panel.png")                                 // 1920×1080
+    val panel = tex("panel.png")                                 // 1920×1080
 
     // ---- 魂条 ----
-    val gauge = tex("Gauge.png")                                 // 750×80
-    val gaugeBase = tex("Gauge_Base.png")                        // 750×80
+    val gauge = tex("gauge.png")                                 // 750×80
+    val gaugeBase = tex("gauge_base.png")                        // 750×80
 
     // ---- 数字 ----
-    val number = tex("Number.png")                               // 462×100 = 11×2
-    val scoreNumber = tex("Score_Number.png")                    // 700×84 = 10×1
+    val number = tex("number.png")                               // 462×100 = 11×2
+    val scoreNumber = tex("score_number.png")                    // 700×84 = 10×1
 
     // ---- 徽章 ----
-    val rankEffect = tex("ScoreRankEffect.png")                  // 2405×1164 = 7×4
-    val crownEffect = tex("CrownEffect.png")                     // 680×672 = 4×4
+    val rankEffect = tex("scorerankeffect.png")                  // 2405×1164 = 7×4
+    val crownEffect = tex("crowneffect.png")                     // 680×672 = 4×4
 
     // ---- 难度 ----
-    val diff0 = tex("Difficulty/0.png")
-    val diff1 = tex("Difficulty/1.png")
-    val diff2 = tex("Difficulty/2.png")
-    val diff3 = tex("Difficulty/3.png")
-    val diff4 = tex("Difficulty/4.png")
+    val diff0 = tex("difficulty/0.png")
+    val diff1 = tex("difficulty/1.png")
+    val diff2 = tex("difficulty/2.png")
+    val diff3 = tex("difficulty/3.png")
+    val diff4 = tex("difficulty/4.png")
 
-    /** 等级数字 0..9（Difficulty/Level/N.png，尺寸不一，统一按 36×51 画） */
+    /** 等级数字 0..9（difficulty/level/N.png，尺寸不一，统一按 36×51 画） */
     val levelDigits: Array<ResourceLocation> = Array(10) { i ->
-        tex("Difficulty/Level/$i.png")
+        tex("difficulty/level/$i.png")
     }
 }
